@@ -1,18 +1,17 @@
 {
- "savedAt": 1794590765876,
+ "savedAt": 1795798914634,
  "data": {
   "roster": [
    "ANDREI",
    "ANDU",
    "CHINEZU",
+   "KOSTICA",
    "MARIUS B",
    "MARIUS PDM",
    "MIRCEA",
    "REMUS"
   ],
-  "blocked": [
-   "KOSTICA"
-  ],
+  "blocked": [],
   "ver": {},
   "friends": {
    "list": [],
