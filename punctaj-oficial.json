@@ -1,5 +1,5 @@
 {
- "savedAt": 1795801358351,
+ "savedAt": 1795802850969,
  "data": {
   "players": [
    "ANDREI",
@@ -412,7 +412,9 @@
     "paid": {},
     "pts": {
      "g1": {
-      "KOSTICA": 3
+      "KOSTICA": 3,
+      "REMUS": 4,
+      "MIRCEA": 5
      }
     },
     "note": ""
