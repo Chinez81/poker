@@ -1,5 +1,5 @@
 {
- "savedAt": 1796403953756,
+ "savedAt": 1796406014308,
  "data": {
   "players": [
    "ANDREI",
@@ -458,9 +458,15 @@
    },
    "s09": {
     "date": "2026-12-04",
-    "absent": {},
+    "absent": {
+     "MARIUS PDM": true
+    },
     "paid": {},
-    "pts": {},
+    "pts": {
+     "g1": {
+      "ANDREI": 2
+     }
+    },
     "note": ""
    }
   },
