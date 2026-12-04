@@ -1,5 +1,5 @@
 {
- "savedAt": 1796406929447,
+ "savedAt": 1796409575250,
  "data": {
   "players": [
    "ANDREI",
@@ -471,6 +471,9 @@
       "MIRCEA": 6,
       "ANDREI": 8,
       "MARIUS B": 7
+     },
+     "g2": {
+      "ANDREI": 2
      }
     },
     "note": ""
