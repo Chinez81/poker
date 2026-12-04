@@ -1,5 +1,5 @@
 {
- "savedAt": 1796403926667,
+ "savedAt": 1796403953756,
  "data": {
   "players": [
    "ANDREI",
@@ -409,7 +409,9 @@
      "MARIUS B": true,
      "MARIUS PDM": true
     },
-    "paid": {},
+    "paid": {
+     "MARIUS B": "2026-12-04"
+    },
     "pts": {
      "g1": {
       "KOSTICA": 3,
