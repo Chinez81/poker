@@ -1,5 +1,5 @@
 {
- "savedAt": 1797008506469,
+ "savedAt": 1797008526457,
  "data": {
   "players": [
    "ANDREI",
@@ -424,7 +424,8 @@
      "MARIUS PDM": true
     },
     "paid": {
-     "MARIUS B": "2026-12-04"
+     "MARIUS B": "2026-12-04",
+     "MARIUS PDM": "2026-12-11"
     },
     "pts": {
      "g1": {
@@ -468,14 +469,18 @@
       "REMUS": 5
      }
     },
-    "note": ""
+    "note": "",
+    "blk": {},
+    "pen": {}
    },
    "s09": {
     "date": "2026-12-04",
     "absent": {
      "MARIUS PDM": true
     },
-    "paid": {},
+    "paid": {
+     "MARIUS PDM": "2026-12-11"
+    },
     "pts": {
      "g1": {
       "ANDU": 2,
@@ -523,7 +528,9 @@
       "REMUS": 5
      }
     },
-    "note": ""
+    "note": "",
+    "blk": {},
+    "pen": {}
    },
    "s10": {
     "date": "2026-12-11",
