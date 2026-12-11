@@ -292,6 +292,7 @@ window.Official = (() => {
       h += `<tr class="${rk.r[id] === 1 ? "first" : ""}${id === me ? " mine" : ""}"><td><b>${rk.r[id]}</b></td><td class="nm">${esc(nameOf(id))}</td><td class="pts">${tot[id]}</td><td>${a.games}</td><td>${a.w1}</td><td>${a.w2}</td><td class="bal">${sgnN(a.bal)}</td></tr>`;
     });
     h += `<tr class="sum"><td></td><td class="nm"><b>Total</b></td><td></td><td>${sum.games}</td><td>${sum.w1}</td><td>${sum.w2}</td><td class="bal">${sgnN(sum.bal)}</td></tr></tbody></table></div>
+      ${(() => { let f = 0, due = 0; for (let i = 1; i <= last; i++) { const x = nightSummary(i); f += x.fond + x.penPaid; due += x.penDue; } return `<p class="hint"><b>Totalul ${lei(-sum.bal)}</b> = Fondul finalei ${lei(f)}${due ? ` + ${lei(due)} penalizări încă neachitate. Când se achită, totalul rămâne același, iar fondul crește cu ${lei(due)}` : ""}.</p>`; })()}
       <p class="hint">Pct = puncte, Joc = jocuri jucate, 🥇 = de câte ori a luat locul 1, 🥈 = locul 2, Lei = balanța banilor (+ câștig, − pierdere). Jucătorii sunt în ordinea din clasament. Totalul balanțelor = banii care au mers în fondul finalei (50 lei din fiecare joc) + penalizările. Atinge un nume din lista de mai jos ca să vezi fiecare seară.</p></section>`;
     if (me && A[me]) h += acctCard(me, A[me], "👤 Contul meu");
     const ids = allPlayers.map(p => p.id).sort((x, y) => A[y].bal - A[x].bal);
