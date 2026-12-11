@@ -202,6 +202,8 @@ class Room {
   joinRunning(p) {
     p.spectator = false; p.pending = false; p.waiting = true; p.out = false; p.place = null; p.sitOut = false; p.sitOutOnce = false;
     p.chips = this.settings.stack; p.bank = this.settings.timeBankSec * 1000;
+    if (this.entrants && !p.bot && !(p.name in this.entrants)) this.entrants[p.name] = 0;
+    if (p.bot) this.hadBots = true;
   }
   // invitația la turneu: gazda o trimite, fiecare răspunde „Particip” sau „Nu pot”
   inviteActive(now) { return !!(this.invite && (now || Date.now()) - this.invite.at < 4 * 3600 * 1000); }
@@ -335,7 +337,7 @@ class Room {
     this.players.filter(p => p.leaving).forEach(p => this.dropPlayer(p));
     const h = this.hand;
     if (h && !h.done) { h.seats.forEach(t => { const p = this.byToken(t); if (p) p.chips += h.contrib[t]; }); h.done = true; h.toAct = null; }
-    this.started = false; this.finished = false; this.hand = null; this.paused = false; this.onBreak = false; this.nextHandAt = 0;
+    this.started = false; this.finished = false; this.hand = null; this.paused = false; this.onBreak = false; this.nextHandAt = 0; this.awaitEnd = false;
     this.players.forEach(p => { p.out = false; p.waiting = false; p.place = null; });
   }
   alive() { return this.players.filter(p => !p.out && !p.waiting && !p.leaving && !p.spectator).sort((a, b) => a.seat - b.seat); }
@@ -367,7 +369,9 @@ class Room {
       p.spectator = !ps.includes(p); p.sitOutOnce = false;
       p.chips = p.spectator ? 0 : this.settings.stack; p.out = false; p.waiting = false; p.place = null; p.timeouts = 0; p.absentHands = 0; p.rebuys = 0; p.bank = this.settings.timeBankSec * 1000; p.played = !p.spectator;
     });
-    this.started = true; this.finished = false; this.paused = false; this.onBreak = false;
+    this.started = true; this.finished = false; this.paused = false; this.onBreak = false; this.awaitEnd = false;
+    // cine plătește taxa de participare la jocul acesta (nume -> câte reintrări)
+    this.entrants = {}; ps.forEach(p => { if (!p.bot) this.entrants[p.name] = 0; }); this.hadBots = ps.some(p => p.bot);
     this.level = 0; this.bustOrder = [];
     this.blinds = { sb: this.settings.structure[0][0], bb: this.settings.structure[0][1] };
     this.levelEndsAt = now + this.settings.levelMin * 60000; this.pauseLeft = null;
@@ -435,7 +439,7 @@ class Room {
     // cine a cerut să plece, pleacă; cine a intrat între timp, primește cărți
     this.players.filter(p => p.leaving).forEach(p => this.dropPlayer(p));
     if (this.finished) return;
-    this.players.forEach(p => { if (p.waiting && !p.out) { p.waiting = false; p.played = true; } });
+    this.players.forEach(p => { if (p.waiting && !p.out) { p.waiting = false; p.played = true; if (this.entrants && !p.bot && !(p.name in this.entrants)) this.entrants[p.name] = 0; if (p.bot) this.hadBots = true; } });
     const skippers = this.alive().filter(p => p.sitOutOnce);
     const active = this.dealable();
     const alive = this.alive().filter(p => p.chips > 0); // toți cei rămași în joc: și cei care stau deoparte plătesc blind-urile
@@ -702,15 +706,18 @@ class Room {
     this.nextHandAt = now + this.settings.nextHandSec * 1000;
   }
   rebuyOpen() {
+    if (this.awaitEnd) return false;
     if (this.practice) return this.started && !this.finished; // la masa de antrenament: reintrare oricând
-    if (this.tournamentRules) return false; // Poker Friends: reguli de turneu, fără reintrare
+    if (this.event && this.event.rebuy === false) return false; // gazda a ales joc fără rebuy
+    if (this.tournamentRules && !(this.event && this.event.rebuy)) return false;
     return this.started && !this.finished && !!this.event && this.event.type === "simplu" && this.settings.rebuyUntilLevel > 0 && this.level + 1 <= this.settings.rebuyUntilLevel;
   }
   rebuy(p, now) {
     if (!p.out) throw new Error("Poți reintra doar după ce ai fost eliminat.");
     if (!this.rebuyOpen()) throw new Error("Perioada de reintrare s-a încheiat.");
     if (!this.practice && p.rebuys >= this.settings.rebuyMax) throw new Error("Ai folosit deja toate reintrările.");
-    p.rebuys++; p.out = false; p.place = null; p.waiting = true; p.chips = this.settings.stack; p.bank = this.settings.timeBankSec * 1000;
+    p.rebuys++; if (this.entrants && !p.bot) this.entrants[p.name] = (this.entrants[p.name] || 0) + 1;
+    p.out = false; p.place = null; p.waiting = true; p.chips = this.settings.stack; p.bank = this.settings.timeBankSec * 1000;
     this.bustOrder = this.bustOrder.filter(t => t !== p.token);
     this.addLog(`${p.name} reintră în joc cu ${fmt(this.settings.stack)} fise.`);
   }
@@ -724,7 +731,25 @@ class Room {
     this.addLog(`Gazda a modificat fisele lui ${target.name}: ${fmt(old)} → ${fmt(chips)}.`);
   }
 
+  // la mesele grupului jocul nu se închide singur: după ultima mână așteaptă „🏁 Joc încheiat” de la gazdă
+  confirmEnd(now) {
+    if (!this.started || this.finished) throw new Error("Nu se joacă acum.");
+    this._confirmEnd = true;
+    try {
+      if (this.awaitEnd) this.finishGame(now, this._endByChips);
+      else this.stopGame(now);
+    } finally { this._confirmEnd = false; }
+  }
   finishGame(now, byChips) {
+    if (this.manualEnd && !this._confirmEnd) {
+      if (!this.awaitEnd) {
+        this.awaitEnd = true; this._endByChips = !!byChips; this.nextHandAt = 0;
+        if (this.hand) { this.hand.toAct = null; this.hand.deadline = 0; }
+        this.addLog("Jocul s-a terminat. Gazda confirmă rezultatul cu „🏁 Joc încheiat”.");
+      }
+      return;
+    }
+    this.awaitEnd = false;
     const alive = this.alive().filter(p => p.chips > 0).sort((a, b) => b.chips - a.chips);
     this.finished = true; this.paused = false; this.onBreak = false;
     if (this.hand) { this.hand.toAct = null; this.hand.deadline = 0; }
@@ -748,7 +773,7 @@ class Room {
 
   // pauză manuală
   togglePause(now) {
-    if (!this.started || this.finished) return;
+    if (!this.started || this.finished || this.awaitEnd) return;
     if (!this.paused) this.pause(now, false);
     else this.resume(now);
   }
@@ -774,7 +799,7 @@ class Room {
   }
 
   tick(now) {
-    if (!this.started || this.finished) return false;
+    if (!this.started || this.finished || this.awaitEnd) return false;
     if (this.paused) {
       if (this.onBreak && now >= this.breakUntil) { this.resume(now); return true; }
       return false;
@@ -861,7 +886,8 @@ class Room {
       handLog: (this.handLog || []).slice(-25), roomId: this.createdAt,
       rebuyOpen: this.rebuyOpen(),
       canRebuy: !!(me && me.out && this.rebuyOpen() && (this.practice || me.rebuys < this.settings.rebuyMax)),
-      practice: !!this.practice,
+      practice: !!this.practice, awaitEnd: !!this.awaitEnd,
+
       invite: this.inviteActive(now) ? { by: this.invite.by, at: this.invite.at, answers: Object.fromEntries(this.players.filter(p => p.token in this.invite.answers).map(p => [p.id, this.invite.answers[p.token]])), to: this.players.filter(p => (this.invite.to || []).includes(p.token)).map(p => p.id) } : null,
       myInvite: !!(me && !me.bot && token !== this.hostToken && this.invitedPending(token) && !(this.gameRunning() && !me.spectator && !me.out)),
       myBankMs: me ? me.bank : 0,
@@ -876,7 +902,7 @@ class Room {
       actions, myHand,
       lastResult: this.lastResult,
       standings: this.standings, history: this.history,
-      event: this.event ? { id: this.event.id, type: this.event.type, scoring: this.event.scoring, totalGames: this.event.totalGames, gamesDone: this.event.games.length, done: this.event.done, name: this.event.name } : null,
+      event: this.event ? { id: this.event.id, type: this.event.type, scoring: this.event.scoring, totalGames: this.event.totalGames, gamesDone: this.event.games.length, done: this.event.done, name: this.event.name, rebuy: this.event.rebuy !== false && this.event.type === "simplu" && (!this.tournamentRules || !!this.event.rebuy) } : null,
       events: this.events.map(e => ({ id: e.id, type: e.type, name: e.name, scoring: e.scoring, totalGames: e.totalGames, done: e.done, games: e.games })),
       log: this.log.slice(-40), chat: this.chat.slice(-50),
     };

@@ -698,3 +698,80 @@ body.urgent .tablearea::after { content: ""; position: absolute; inset: 0; point
 .emptytable .emsg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font-family: var(--display); font-weight: 800; font-size: 22px; color: rgba(255,255,255,.75); line-height: 1.2; text-transform: uppercase; letter-spacing: .5px; }
 .pl.blk { opacity: .8; border: 1px dashed rgba(233,194,90,.35); }
 .myset .ofc-body { gap: 12px; }
+
+/* ===== v. mese separate, conturi, POKER LIVE, fișa jucătorului ===== */
+.hubbtn.t-green { border-left: 6px solid #2fbf6b; }
+.hubbtn.t-blue { border-left: 6px solid #3f8fe8; }
+.hubbtn.t-red { border-left: 6px solid #e2464f; }
+.hubbtn.t-live { border-left: 6px solid var(--gold); background: linear-gradient(180deg, #1d3a2a, #142f22); }
+.tlobby { --acc: #2fbf6b; }
+.tlobby.tc-albastru { --acc: #3f8fe8; } .tlobby.tc-rosu { --acc: #e2464f; } .tlobby.tc-mov { --acc: #8f5ad6; } .tlobby.tc-negru { --acc: #8a948f; }
+.tlobby .hero h1 { color: #fff; text-shadow: 0 0 18px color-mix(in srgb, var(--acc) 60%, transparent); }
+.tlobby .hero { border-bottom: 3px solid var(--acc); padding-bottom: 6px; }
+.ltabs { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: var(--room-2); padding: 6px; border-radius: 14px; border: 1px solid var(--line); }
+.ltabs button { border: 0; background: transparent; color: inherit; padding: 10px 2px; border-radius: 10px; font-weight: 800; font-size: 14px; white-space: nowrap; }
+.ltabs button.on { background: var(--acc, var(--gold)); color: #fff; }
+.pane { display: flex; flex-direction: column; gap: 14px; }
+.pane[hidden] { display: none; }
+.livemoney { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+.livemoney div { background: var(--room-2); border-radius: 12px; padding: 10px; text-align: center; }
+.livemoney span { display: block; font-size: 12px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+.livemoney b { font-family: var(--display); font-size: 22px; color: var(--gold); }
+.livemoney small { display: block; font-size: 12px; color: var(--muted); }
+.iconbtn.money { background: #3a2f0e; border-color: var(--gold); color: var(--gold); }
+.iconbtn.pausebtn { background: #1f3f66; border-color: #5aa9ff; color: #fff; }
+.iconbtn.pausebtn.on { background: var(--ok); border-color: var(--ok); color: #062; }
+.btn.endbtn { flex: 1; font-size: 17px; padding: 14px; }
+.paused.endwait { background: rgba(20,60,35,.85); border: 2px solid var(--gold); color: var(--gold); }
+.ofc-seg.three button.b.on { background: #5b5f66; color: #fff; }
+.ofc-penyn { border: 1px solid var(--line); background: var(--panel-2, #1a3a2b); color: inherit; border-radius: 10px; padding: 6px 10px; font-weight: 600; }
+.ofc-penyn.on { border-color: var(--red); }
+.ofc-rk .owe { font-size: 13px; font-weight: 700; margin-top: 2px; }
+.ofc-rk .owe.r { color: #ff8f94; } .ofc-rk .owe.g { color: var(--ok); }
+.ofc-rk.mine { outline: 2px solid var(--gold); }
+.me-card.owe { border: 2px solid var(--red); } .me-card.clear { border: 2px solid var(--ok); }
+.ofc .tile.redt .v { color: #ff8f94; } .ofc .tile.okt .v { color: var(--ok); }
+b.pos, .pos { color: var(--ok); } b.neg, .neg { color: #ff8f94; }
+.me-acct.plus { border: 2px solid var(--ok); } .me-acct.minus { border: 2px solid var(--red); }
+.bigbal { font-family: var(--display); font-size: 40px; font-weight: 800; text-align: center; padding: 4px 0; }
+.acctrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; text-align: left; padding: 10px 12px; background: var(--room-2); border: 1px solid transparent; border-radius: 12px; color: inherit; }
+.acctrow.on { border-color: var(--gold); }
+.acctrow .nm { font-weight: 700; flex: 1 1 110px; } .acctrow .muted { font-size: 13px; }
+.acctdet { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 8px; }
+.acctdet .ad { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; border-bottom: 1px dashed var(--line); padding: 4px 0; }
+.acctdet .ad small { display: block; color: var(--muted); font-size: 12px; }
+.pfrow { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 11px 12px; background: var(--room-2); border: 1px solid var(--line); border-radius: 12px; color: inherit; }
+.pfrow.blk { opacity: .7; border-style: dashed; }
+.pfrow .nm { flex: 1; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.pfrow .accs { display: flex; gap: 2px; font-size: 15px; } .pfrow .acc.off { opacity: .3; text-decoration: line-through; }
+.pfrow .ha { color: var(--muted); font-size: 22px; }
+.accchk { display: flex; flex-direction: column; gap: 6px; }
+.switch.red { color: #ff8f94; font-weight: 700; }
+.pfile .modal-box { max-height: 90vh; overflow-y: auto; }
+.pf-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pf-head h3 { margin: 0; }
+.modal-box .link { word-break: break-all; background: var(--room-2); padding: 8px; border-radius: 10px; font-size: 13px; }
+@media (max-width: 380px) { .ltabs button { font-size: 12px; } .livemoney b { font-size: 18px; } }
+.ofc-tabs { grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); }
+.ofc-tab { white-space: nowrap; font-size: 13px; }
+.me-card .tiles { grid-template-columns: repeat(3, 1fr); }
+.me-card .tile { padding: 10px 8px; } .me-card .tile .v { font-size: 20px; }
+@media (max-width: 560px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; justify-content: flex-end; }
+  .topbar .lvl { flex: 1 1 100%; }
+}
+.iconbtn.pausebtn { font-size: 18px; padding: 4px 12px; }
+.pfile textarea.t { min-height: 64px; width: 100%; resize: vertical; }
+.ofc-tabs { display: flex; flex-wrap: wrap; }
+.ofc-tabs .ofc-tab { flex: 1 1 auto; padding: 9px 8px; }
+.me-acct .tiles { grid-template-columns: repeat(3, 1fr); }
+.me-acct .tile { padding: 10px 8px; } .me-acct .tile .v { font-size: 18px; }
+table.acct-t td.bal { white-space: nowrap; text-align: right; }
+table.acct-t tr.mine td { background: rgba(233,194,90,.12); }
+table.acct-t tr.sum td { border-top: 2px solid var(--line); }
+table.acct-t th { white-space: nowrap; }
+table.acct-t { font-size: 14px; width: 100%; }
+table.acct-t th, table.acct-t td { padding: 7px 4px; }
+table.acct-t td.nm { overflow-wrap: anywhere; }
+@media (max-width: 380px) { table.acct-t { font-size: 12.5px; } table.acct-t th, table.acct-t td { padding: 6px 2px; } }
+@media (max-width: 380px) { table.acct-t th { letter-spacing: 0; } .acct-t th, .acct-t td { font-size: 12px; } }

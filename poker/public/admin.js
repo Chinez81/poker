@@ -15,7 +15,7 @@ window.PokerAdmin = (() => {
   }
   function refresh() {
     const ctx = lastCtx; if (!ctx) return;
-    load(ctx).then(() => { renderMenu(); rerenderHost(ctx); }).catch(() => {});
+    load(ctx).then(() => { renderMenu(); rerenderHost(ctx); drawFile(); }).catch(() => {});
   }
   function rerenderHost(ctx) {
     const hb = document.getElementById("hubAlerts"); if (hb) { hb.innerHTML = alertsHtml(ctx); hb._html = hb.innerHTML; }
@@ -32,7 +32,7 @@ window.PokerAdmin = (() => {
     if (!state) return "";
     const items = [];
     state.accReqs.forEach(q => items.push(`<div class="reqbar">🔑 <b>${esc(q.name)}</b> cere acces în aplicație <button class="btn small primary" data-act="adm:access" data-id="${q.id}" data-ok="1">Acceptă</button><button class="btn small" data-act="adm:access" data-id="${q.id}" data-ok="0">Refuză</button></div>`));
-    state.devReqs.forEach(q => items.push(`<div class="reqbar">📱 <b>${esc(q.name)}</b> vrea să intre la Poker Friends de pe ${q.first ? "telefonul lui" : "un telefon nou"} <button class="btn small primary" data-act="adm:dev" data-id="${q.id}" data-ok="1">Acceptă</button><button class="btn small" data-act="adm:dev" data-id="${q.id}" data-ok="0">Refuză</button></div>`));
+    state.devReqs.forEach(q => items.push(`<div class="reqbar">📱 <b>${esc(q.name)}</b> vrea să intre de pe ${q.first ? "telefonul lui" : "un telefon nou"} <button class="btn small primary" data-act="adm:dev" data-id="${q.id}" data-ok="1">Acceptă</button><button class="btn small" data-act="adm:dev" data-id="${q.id}" data-ok="0">Refuză</button></div>`));
     const ids = new Set(state.accReqs.map(q => q.id).concat(state.devReqs.map(q => q.id)));
     if ([...ids].some(id => !knownReq.has(id))) { try { navigator.vibrate && navigator.vibrate([150, 80, 150]); } catch (_) {} }
     knownReq = ids;
@@ -45,8 +45,8 @@ window.PokerAdmin = (() => {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => ctx.toast("Link copiat."), () => ctx.toast(t));
     else ctx.toast(t);
   }
-  const mainMsg = (ctx, n, l) => `Salut ${n}! Linkul tău pentru POKER KY (POKER TOURNAMENT): ${ctx.origin}${l}`;
-  const friendMsg = (ctx, n, l) => `Salut ${n}! Te invit la Poker Friends. Acesta e linkul tău personal: ${ctx.origin}${l} (merge doar pe telefonul tău, după ce te accept).`;
+  const mainMsg = (ctx, n, l) => `Salut ${n}! Linkul tău pentru POKER KY: ${ctx.origin}${l}`;
+  const friendMsg = (ctx, n, l) => `Salut ${n}! Te invit la POKER KY. Acesta e linkul tău personal: ${ctx.origin}${l} (merge doar pe telefonul tău, după ce te accept).`;
   function confirmName(title, text, name, okLabel) {
     return new Promise(resolve => {
       const m = document.createElement("div"); m.className = "modal";
@@ -70,49 +70,16 @@ window.PokerAdmin = (() => {
     switch (cmd) {
       case "access": return run("access", { id: d.id, ok: d.ok === "1" }, d.ok === "1" ? "Acces acordat. Intră imediat." : "Cererea a fost refuzată.");
       case "dev": return run("dev", { id: d.id, ok: d.ok === "1" }, d.ok === "1" ? "Telefon aprobat. Intră imediat." : "Cererea a fost refuzată.");
-      case "add": {
+      case "pAdd": {
         const inp = menu && menu.querySelector("#admAddName"), name = inp ? inp.value.trim() : "";
-        if (!name) return ctx.toast("Scrie numele jucătorului.");
-        const r = await run("add", { name }, `${name.toUpperCase()} a fost adăugat. Trimite-i linkul.`);
-        createdLink = { kind: "main", name: name.toUpperCase(), link: r.link }; return renderMenu();
+        if (!name) return ctx.toast("Scrie numele.");
+        const access = {}; menu.querySelectorAll("[data-newacc]").forEach(c => access[c.dataset.newacc] = c.checked);
+        const r = await run("pAdd", { name, access }, `${name.toUpperCase()} a fost adăugat. Trimite-i linkul.`);
+        createdLink = { kind: "friend", name: r.name, link: r.link }; return renderMenu();
       }
-      case "block": {
-        const name = d.name;
-        if (!(await ctx.confirmBox("🔒 Blochează", `<b>${esc(name)}</b> nu va mai avea acces la aplicație până îl deblochezi. Punctajul lui rămâne; în Punctajul Oficial Live apare „BLOCAT”, fără penalizare.`, "🔒 Da, blochează"))) return;
-        return run("block", { name }, `${name} a fost blocat.`);
-      }
-      case "unblock": return run("unblock", { name: d.name }, `${d.name} a fost deblocat. Linkul lui merge din nou.`);
-      case "delete": {
-        const name = d.name;
-        const c = await confirmName("🗑 Elimină definitiv", `Se șterge tot ce ține de <b>${esc(name)}</b>: punctajul din Punctajul Oficial Live și linkul lui. Nu se mai poate recupera.`, name, "🗑 Da, elimină definitiv");
-        if (!c) return;
-        return run("delete", { name, confirm: c }, `${name} a fost eliminat definitiv.`);
-      }
-      case "fAdd": {
-        const inp = menu && menu.querySelector("#admFName"), name = inp ? inp.value.trim() : "";
-        if (!name) return ctx.toast("Scrie numele invitatului.");
-        const r = await run("fAdd", { name }, `${name.toUpperCase()} a fost invitat. Trimite-i linkul.`);
-        createdLink = { kind: "friend", name: name.toUpperCase(), link: r.link }; return renderMenu();
-      }
-      case "fBlock": {
-        if (!(await ctx.confirmBox("🔒 Blochează", `<b>${esc(d.name)}</b> nu va mai avea acces la aplicație până îl deblochezi.`, "🔒 Da, blochează"))) return;
-        return run("fBlock", { name: d.name }, `${d.name} a fost blocat.`);
-      }
-      case "fUnblock": return run("fUnblock", { name: d.name }, `${d.name} poate intra din nou, cu același link.`);
-      case "fReset": return run("fResetDevices", { name: d.name }, `Telefoanele lui ${d.name} au fost resetate. La următoarea intrare îl aprobi din nou.`);
-      case "fDelete": {
-        const name = d.name;
-        const c = await confirmName("🗑 Elimină definitiv", `<b>${esc(name)}</b> dispare din aplicație, iar linkul lui nu va mai funcționa niciodată.`, name, "🗑 Da, elimină");
-        if (!c) return;
-        return run("fDelete", { name, confirm: c }, `${name} a fost eliminat.`);
-      }
-      case "fInvite": return run("fInvite", { name: d.name, on: d.on === "1" }, d.on === "1" ? `${d.name} a fost invitat la Poker Friends.` : `Invitația lui ${d.name} a fost scoasă.`);
-      case "fClose": {
-        if (!(await ctx.confirmBox("🔒 Închide masa Poker Friends", "Se scot toate invitațiile și jocul în curs se oprește. O poți redeschide oricând, invitând din nou.", "🔒 Da, închide"))) return;
-        return run("fClose", {}, "Masa Poker Friends a fost închisă.");
-      }
-      case "fMember": return run("fMember", { name: d.name, on: d.on === "1" }, d.on === "1" ? `${d.name} vede acum Poker Friends în aplicația lui.` : `${d.name} nu mai are acces la Poker Friends.`);
+      case "open": return openFile(ctx, d.name);
       case "wa": { window.open(waLink(d.kind === "friend" ? friendMsg(ctx, d.name, d.link) : mainMsg(ctx, d.name, d.link)), "_blank", "noopener"); return; }
+      case "livePrint": return printSheet(ctx, d.mode === "blank");
       case "copy": return copyText(ctx, ctx.origin + d.link);
       case "backup": return downloadBackup(ctx);
       case "print": return printSheet(ctx, d.mode === "blank");
@@ -127,10 +94,10 @@ window.PokerAdmin = (() => {
     lastCtx = ctx;
     if (!menu) {
       menu = document.createElement("div"); menu.className = "ofc adm";
-      menu.innerHTML = `<div class="ofc-head"><div class="ofc-title">👑 Meniu gazdă<div class="ofc-status">Jucători, linkuri, blocări, cereri, copie</div></div><button class="iconbtn ofc-home" data-act="adm:home" aria-label="Home">🏠</button><button class="iconbtn ofc-x" data-mclose aria-label="Închide">✕</button></div><div class="ofc-body" id="admBody"></div>`;
+      menu.innerHTML = `<div class="ofc-head"><div class="ofc-title">👑 Meniu gazdă<div class="ofc-status">Jucători, acces, linkuri, cereri, copie</div></div><button class="iconbtn ofc-home" data-act="adm:home" aria-label="Home">🏠</button><button class="iconbtn ofc-x" data-mclose aria-label="Închide">✕</button></div><div class="ofc-body" id="admBody"></div>`;
       menu.addEventListener("click", e => menuClick(e));
       menu.addEventListener("toggle", e => { const det = e.target; if (det.dataset && det.dataset.sec) openSec[det.dataset.sec] = det.open; }, true);
-      menu.addEventListener("keydown", e => { if (e.key === "Enter" && (e.target.id === "admAddName" || e.target.id === "admFName")) { e.preventDefault(); menuAction(e.target.id === "admAddName" ? "add" : "fAdd", null); } });
+      menu.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "admAddName") { e.preventDefault(); menuAction("pAdd", null); } });
       document.body.appendChild(menu);
       try { history.pushState({ adm: 1 }, ""); } catch (_) {}
     }
@@ -192,45 +159,106 @@ window.PokerAdmin = (() => {
     const body = menu.querySelector("#admBody");
     const y = body.scrollTop;
     const focusId = document.activeElement && document.activeElement.id;
-    const typed = {}; ["admAddName", "admFName"].forEach(id => { const el = body.querySelector("#" + id); if (el) typed[id] = el.value; });
+    const typed = {}; ["admAddName"].forEach(id => { const el = body.querySelector("#" + id); if (el) typed[id] = el.value; });
     let h = "";
     if (!state) h += `<p class="hint">Se încarcă…</p>`;
     if (state && (state.accReqs.length || state.devReqs.length)) h += `<section class="panel"><h2>🔔 Cereri care așteaptă</h2>${alertsHtml(ctx)}</section>`;
-    if (createdLink) h += `<section class="panel newlink"><h2>✅ Link creat pentru ${esc(createdLink.name)}</h2><div class="link">${esc(ctx.origin + createdLink.link)}</div><div class="share">${linkBtns(createdLink.kind, createdLink.name, createdLink.link)}</div><p class="hint">${createdLink.kind === "friend" ? "Când îl deschide prima dată, primești o cerere: apasă Acceptă. Linkul merge apoi doar pe telefonul lui. La masă intră doar când îl inviți tu (din Poker Friends)." : "Îl deschide și intră în POKER KY. Apare automat la mese și în Punctajul Oficial Live."}</p></section>`;
+    if (createdLink) h += `<section class="panel newlink"><h2>✅ Link creat pentru ${esc(createdLink.name)}</h2><div class="link">${esc(ctx.origin + createdLink.link)}</div><div class="share">${linkBtns(createdLink.kind, createdLink.name, createdLink.link)}</div><p class="hint">Când îl deschide prima dată, primești o cerere: apasă Acceptă. Linkul merge apoi doar pe telefonul lui. Vede doar mesele bifate în fișa lui.</p></section>`;
     if (state) {
-      const actives = state.roster.length;
-      let p = `<p class="hint">🔒 <b>Blochează</b> = nu mai are acces deloc, până îl deblochezi (punctajul rămâne). 🔓 <b>Deblochează</b> = acces înapoi, cu același link. 🗑 <b>Elimină</b> = definitiv: se șterge tot, și punctajul.</p><div class="plist">`;
-      state.roster.forEach(x => {
-        p += `<div class="pl col"><div class="pl-top"><span class="dot ${x.online ? "on" : ""}"></span><span class="nm">${esc(x.name)}</span>${x.host ? '<span class="tag">tu, gazda</span>' : '<span class="tag">activ</span>'}</div>
-          <div class="share">${x.host ? `<button class="btn small" data-act="adm:copy" data-link="${esc(x.link)}">📋 Linkul meu</button>` : linkBtns("main", x.name, x.link) + `<button class="btn small" data-act="adm:block" data-name="${esc(x.name)}">🔒 Blochează</button><button class="btn small red" data-act="adm:delete" data-name="${esc(x.name)}">🗑 Elimină</button>`}</div></div>`;
+      const ACC = [["live", "🏆", "POKER LIVE"], ["tournament", "🟢", "TOURNAMENT"], ["simple", "🔵", "SIMPLE"], ["friends", "🔴", "FRIENDS"]];
+      let p = `<p class="hint">Atinge un nume ca să deschizi fișa lui: link, acces la mese, blocări, notă, redenumire, conturi.</p><div class="plist">`;
+      state.people.forEach(x => {
+        const icons = x.blocked ? '<span class="tag blk">🔒 blocat</span>' : ACC.filter(([k]) => x.access[k]).map(([k, i]) => `<span class="acc ${Object.keys(x.tblock || {}).some(c => x.tblock[c] && ({ POKER8: "tournament", SIMPLE: "simple", FRIENDS: "friends" })[c] === k) ? "off" : ""}">${i}</span>`).join("");
+        p += `<button class="pfrow${x.blocked ? " blk" : ""}" data-act="adm:open" data-name="${esc(x.name)}"><span class="dot ${x.online ? "on" : ""}"></span><span class="nm">${esc(x.name)}${x.host ? ' <span class="tag">gazda</span>' : ""}${x.guest ? ' <span class="tag muted">📱</span>' : ""}</span><span class="accs">${icons}</span><span class="ha">›</span></button>`;
       });
-      state.blocked.forEach(x => {
-        p += `<div class="pl col blk"><div class="pl-top"><span class="dot"></span><span class="nm">${esc(x.name)}</span><span class="tag blk">🔒 blocat</span></div>
-          <div class="share"><button class="btn small primary" data-act="adm:unblock" data-name="${esc(x.name)}">🔓 Deblochează</button><button class="btn small red" data-act="adm:delete" data-name="${esc(x.name)}">🗑 Elimină</button></div></div>`;
-      });
-      p += `</div>`;
-      p += actives < state.max
-        ? `<h3 class="sub">➕ Jucător nou</h3><div class="share"><input class="t" id="admAddName" maxlength="18" placeholder="Numele jucătorului" autocapitalize="characters" style="flex:1;min-width:0"><button class="btn primary" data-act="adm:add">Creează linkul</button></div><p class="hint">Apare automat la toate mesele, în Punctajul Oficial Live (de azi încolo) și pe foaia de punctaj, în ordine alfabetică.</p>`
-        : `<p class="hint">Sunt ${state.max} jucători activi, cât încap la masă.</p>`;
-      h += sec("players", "👥 Jucătorii grupului", p, `${actives} / ${state.max}`);
-      let f = `<p class="hint">Prietenii din afara grupului. Au în aplicație doar Poker Friends, Poker Training și Setările mele. La masa Poker Friends intră doar când îi inviți (din ecranul Poker Friends).</p>`;
-      f += state.friends.length ? `<div class="plist">${state.friends.map(x => `<div class="pl col ${x.status !== "ok" ? "blk" : ""}"><div class="pl-top"><span class="dot ${x.online ? "on" : ""}"></span><span class="nm">${esc(x.name)}</span>${x.status !== "ok" ? '<span class="tag blk">🔒 blocat</span>' : ""}<span class="tag muted">${x.devices ? `📱 ${x.devices} ${x.devices === 1 ? "telefon" : "telefoane"}` : "n-a intrat încă"}</span></div>
-        <div class="share">${x.status === "ok" ? linkBtns("friend", x.name, x.link) + `<button class="btn small" data-act="adm:fBlock" data-name="${esc(x.name)}">🔒 Blochează</button>` : `<button class="btn small primary" data-act="adm:fUnblock" data-name="${esc(x.name)}">🔓 Deblochează</button>`}${x.devices ? `<button class="btn small" data-act="adm:fReset" data-name="${esc(x.name)}">📱 Resetează telefonul</button>` : ""}<button class="btn small red" data-act="adm:fDelete" data-name="${esc(x.name)}">🗑 Elimină</button></div></div>`).join("")}</div>` : `<p class="hint">Încă n-ai adăugat pe nimeni.</p>`;
-      f += `<h3 class="sub">➕ Prieten nou</h3><div class="share"><input class="t" id="admFName" maxlength="18" placeholder="Numele prietenului" autocapitalize="characters" style="flex:1;min-width:0"><button class="btn primary" data-act="adm:fAdd">Creează linkul</button></div>
-        <p class="hint">Linkul nu poate fi dat mai departe: la prima intrare îl aprobi tu, apoi merge doar pe telefonul lui.</p>`;
-      h += sec("friends", "🃏 Prietenii de la Poker Friends", f, `${state.friends.filter(x => x.status === "ok").length} activi`);
+      p += `</div><h3 class="sub">➕ Persoană nouă</h3><div class="share"><input class="t" id="admAddName" maxlength="18" placeholder="Numele" autocapitalize="characters" style="flex:1;min-width:0"><button class="btn primary" data-act="adm:pAdd">Creează linkul</button></div>
+        <div class="accchk">${ACC.map(([k, i, l]) => `<label class="switch"><input type="checkbox" data-newacc="${k}" ${k === "live" ? "" : "checked"}> ${i} ${l}</label>`).join("")}</div>
+        <p class="hint">Linkul merge doar pe telefonul lui: la prima intrare îl aprobi tu. Pentru POKER LIVE poți adăuga nume și direct din POKER LIVE → 👥 Jucători.</p>`;
+      h += sec("players", "👥 Jucători", p, `${state.people.length}`);
     }
-    h += sec("score", "📋 Punctaj Oficial Live și foaia de punctaj", `<div class="share"><button class="btn primary" data-act="official">📋 Deschide Punctajul Oficial Live</button></div>
+    h += sec("score", "🏆 POKER LIVE și foaia de punctaj", `<div class="share"><button class="btn primary" data-act="official">🏆 Deschide POKER LIVE</button></div>
       <div class="share"><button class="btn" data-act="adm:print" data-mode="full">🖨️ Tipărește foaia serii (cu totalurile de până acum)</button><button class="btn" data-act="adm:print" data-mode="blank">🖨️ Foaie goală</button></div>
-      <p class="hint">Foaia are mereu jucătorii activi (fără cei blocați), în ordine alfabetică, pe o singură pagină.</p>`);
+      <p class="hint">Foaia are mereu jucătorii activi din POKER LIVE (fără cei blocați), în ordine alfabetică, pe o singură pagină.</p>`);
     h += sec("backup", "💾 Copie de siguranță", `<button class="btn primary" data-act="adm:backup">💾 Descarcă o copie</button>
-      <p class="hint">Un fișier cu tot: jucători, linkuri, blocați, prietenii Poker Friends, Punctajul Oficial Live și punctajul Poker Friends. Salvează-l în e-mail (trimite-l ție), în Google Drive / iCloud sau pe calculator.</p>
+      <p class="hint">Un fișier cu tot: jucători, acces, blocări, conturile meselor, POKER LIVE și punctajul Poker Friends. Salvează-l în e-mail (trimite-l ție), în Google Drive / iCloud sau pe calculator.</p>
       ${state && state.storage !== "github" ? `<p class="err">Atenție: salvarea pe GitHub nu este configurată. Datele se pot pierde la repornirea serverului.</p>` : ""}`);
     h += `<button class="btn wide" data-act="adm:home">🏠 Home</button>`;
     body.innerHTML = h;
     Object.entries(typed).forEach(([id, v]) => { const el = body.querySelector("#" + id); if (el) el.value = v; });
     if (focusId) { const el = body.querySelector("#" + focusId); if (el) el.focus(); }
     body.scrollTop = y;
+  }
+
+  // ---------- 📇 fișa jucătorului ----------
+  let file = null;
+  const TBL = [["POKER8", "🟢 POKER TOURNAMENT", "tournament"], ["SIMPLE", "🔵 POKER SIMPLE GAME", "simple"], ["FRIENDS", "🔴 POKER FRIENDS", "friends"]];
+  const lei = n => `${n > 0 ? "+" : ""}${Number(n).toLocaleString("ro-RO")} lei`;
+  function openFile(ctx, name) {
+    if (file) file.remove();
+    file = document.createElement("div"); file.className = "modal pfile";
+    file.onclick = e => fileClick(ctx, e);
+    document.body.appendChild(file);
+    file.dataset.name = name;
+    drawFile();
+  }
+  function drawFile() {
+    if (!file || !state) return;
+    const x = state.people.find(p => p.name === file.dataset.name);
+    if (!x) { file.remove(); file = null; return; }
+    const box = (k, on, label, dis) => `<label class="switch"><input type="checkbox" data-facc="${k}" ${on ? "checked" : ""} ${dis ? "disabled" : ""}> ${label}</label>`;
+    let h = `<div class="modal-box left"><div class="pf-head"><h3>📇 ${esc(x.name)}</h3><button class="iconbtn ofc-x" data-fx>✕</button></div>
+      <p class="hint">${x.host ? "Gazda (tu)" : x.guest ? `Link legat de telefon · ${x.phones ? `📱 ${x.phones} ${x.phones === 1 ? "telefon aprobat" : "telefoane aprobate"}` : "n-a intrat încă"}` : "Jucător din grup"}${x.online ? " · <b style='color:var(--ok)'>online</b>" : ""}</p>
+      <h3 class="sub">🔗 Link</h3><div class="share">${linkBtns(x.guest ? "friend" : "main", x.name, x.link)}${x.guest && x.phones ? `<button class="btn small" data-fa="phones">📱 Resetează telefonul</button>` : ""}</div>`;
+    if (!x.host) {
+      h += `<h3 class="sub">✅ Acces</h3><div class="accchk">${box("live", x.access.live, "🏆 POKER LIVE")}${TBL.map(([c, l, k]) => box(k, x.access[k], l)).join("")}</div>
+        <h3 class="sub">🔒 Blocare</h3><div class="accchk">${TBL.filter(([c, l, k]) => x.access[k] || (x.tblock || {})[c]).map(([c, l]) => `<label class="switch"><input type="checkbox" data-ftb="${c}" ${(x.tblock || {})[c] ? "checked" : ""}> blocat la ${l}</label>`).join("") || `<p class="hint">Nu are acces la nicio masă.</p>`}
+        <label class="switch red"><input type="checkbox" data-fblock ${x.blocked ? "checked" : ""}> 🔒 Blocat general (nu mai intră deloc în aplicație)</label></div>`;
+    }
+    const bal = Object.entries(x.bal || {});
+    h += `<h3 class="sub">💰 Conturi la mese</h3>${bal.length ? `<div class="plist">${bal.map(([c, v]) => `<div class="pl"><span class="nm">${esc((TBL.find(t => t[0] === c) || [c, c])[1])}</span><span class="muted">${v.games} jocuri</span><b class="${v.bal > 0 ? "pos" : v.bal < 0 ? "neg" : ""}">${lei(v.bal)}</b></div>`).join("")}</div>` : `<p class="hint">Niciun joc cu taxă de la ultimul reset.</p>`}
+      <h3 class="sub">📝 Notă (doar tu o vezi)</h3><textarea class="t" id="pfNote" rows="2" maxlength="500" placeholder="ex: plătește la final, vine doar vinerea…">${esc(x.note || "")}</textarea><button class="btn small" data-fa="note">💾 Salvează nota</button>`;
+    if (!x.host) h += `<h3 class="sub">✏️ Redenumește</h3><div class="share"><input class="t" id="pfName" maxlength="18" autocapitalize="characters" placeholder="Numele nou" style="flex:1;min-width:0"><button class="btn small" data-fa="rename">Redenumește</button></div><p class="hint">Punctele, absențele, plățile și conturile trec pe numele nou. Linkul vechi merge în continuare.</p>
+      <h3 class="sub">🗑 Elimină</h3><button class="btn red" data-fa="delete">🗑 Elimină definitiv</button><p class="hint">Dispare din aplicație și din POKER LIVE, iar linkul nu mai merge. Pentru o pauză folosește blocarea.</p>`;
+    h += `<button class="btn wide" data-fx>Închide</button></div>`;
+    const y = file.querySelector(".modal-box") ? file.querySelector(".modal-box").scrollTop : 0;
+    const note = file.querySelector("#pfNote"), nn = file.querySelector("#pfName");
+    const keep = { note: note && note.value, nn: nn && nn.value, f: document.activeElement && document.activeElement.id };
+    file.innerHTML = h;
+    if (keep.note !== undefined && keep.note !== null && keep.f === "pfNote") file.querySelector("#pfNote").value = keep.note;
+    if (keep.nn) file.querySelector("#pfName").value = keep.nn;
+    file.querySelector(".modal-box").scrollTop = y;
+  }
+  async function fileClick(ctx, e) {
+    if (e.target === file || e.target.closest("[data-fx]")) { file.remove(); file = null; return; }
+    const name = file.dataset.name;
+    const run = async (c, body, msg) => { const r = await api(ctx, c, Object.assign({ name }, body)); if (r.state) state = r.state; if (msg) ctx.toast(msg); renderMenu(); rerenderHost(ctx); drawFile(); return r; };
+    const ab = e.target.closest("[data-act]"); if (ab && ab.dataset.act.startsWith("adm:")) { try { await action(ctx, ab.dataset.act.slice(4), ab); } catch (err) { ctx.toast(err.message); } return; }
+    try {
+      const cb = e.target.closest("input[type=checkbox]");
+      if (cb && e.target === cb) {
+        if (cb.dataset.facc) return await run("pAccess", { key: cb.dataset.facc, on: cb.checked }, cb.checked ? "Acces dat." : "Acces scos.");
+        if (cb.dataset.ftb) return await run("pTBlock", { code: cb.dataset.ftb, on: cb.checked }, cb.checked ? "Blocat la masa aceasta." : "Deblocat: intră cu același link.");
+        if (cb.dataset.fblock !== undefined) {
+          if (cb.checked && !(await ctx.confirmBox("🔒 Blocare generală", `<b>${esc(name)}</b> nu mai intră deloc în aplicație până îl deblochezi. Punctajul lui rămâne.`, "🔒 Da, blochează"))) { cb.checked = false; return; }
+          return await run("pBlock", { on: cb.checked }, cb.checked ? `${name} a fost blocat.` : `${name} a fost deblocat. Linkul lui merge din nou.`);
+        }
+      }
+      const b = e.target.closest("[data-fa]"); if (!b) return;
+      const fa = b.dataset.fa;
+      if (fa === "note") return await run("pNote", { note: file.querySelector("#pfNote").value }, "Nota a fost salvată.");
+      if (fa === "phones") return await run("pResetDevices", {}, "Telefoanele au fost resetate. La următoarea intrare îl aprobi din nou.");
+      if (fa === "rename") {
+        const to = file.querySelector("#pfName").value.trim().toUpperCase(); if (!to) return ctx.toast("Scrie numele nou.");
+        if (!(await ctx.confirmBox("✏️ Redenumește", `<b>${esc(name)}</b> devine <b>${esc(to)}</b>. Tot ce are trece pe numele nou.`, "✏️ Da, redenumește"))) return;
+        const r = await api(ctx, "pRename", { name, to }); state = r.state; file.dataset.name = r.name; createdLink = { kind: "friend", name: r.name, link: r.link };
+        ctx.toast(`Acum se numește ${r.name}. Îi poți trimite și linkul nou.`); renderMenu(); rerenderHost(ctx); return drawFile();
+      }
+      if (fa === "delete") {
+        const c = await confirmName("🗑 Elimină definitiv", `Se șterge <b>${esc(name)}</b> din aplicație și din POKER LIVE (cu punctajul lui). Linkul nu mai merge. Nu se mai poate recupera.`, name, "🗑 Da, elimină definitiv");
+        if (!c) return;
+        await run("pDelete", { confirm: c }, `${name} a fost eliminat.`); if (file) { file.remove(); file = null; } return;
+      }
+    } catch (err) { ctx.toast(err.message); if (state) drawFile(); }
   }
 
   // ---------- copie de siguranță ----------
@@ -249,7 +277,7 @@ window.PokerAdmin = (() => {
 
   // ---------- foaia de punctaj tipărită ----------
   async function printSheet(ctx, blank) {
-    let payload; try { payload = await (await fetch("/api/official", { cache: "no-store" })).json(); } catch (_) { return ctx.toast("Nu am putut încărca punctajul."); }
+    let payload; try { payload = await (await fetch(ctx.liveUrl(), { cache: "no-store" })).json(); } catch (_) { return ctx.toast("Nu am putut încărca punctajul."); }
     const st = window.Official.stats(payload);
     const names = st.players.slice().sort((a, b) => a.localeCompare(b, "ro"));
     const night = blank || !st.last ? "........" : String(Math.min(20, st.last + 1));
@@ -419,5 +447,5 @@ window.PokerAdmin = (() => {
     };
   }
 
-  return { alertsHtml, action, openMenu, refresh, openFScore, fscoreUpdate, askAccess };
+  return { alertsHtml, action, openMenu, refresh, openFScore, fscoreUpdate, askAccess, confirmName, printSheet };
 })();

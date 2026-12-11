@@ -348,16 +348,26 @@
   }
 
   // ---------- punctajul oficial ----------
+  const liveUrl = () => "/api/official?token=" + encodeURIComponent(store.get(IDK) || token || "") + "&dev=" + encodeURIComponent(DEV);
   async function openOfficial() {
+    let p;
     try {
-      const p = await (await fetch("/api/official?token=" + encodeURIComponent(token || ""), { cache: "no-store" })).json();
-      window.Official.open(p, { canWrite: !!p.canEdit, toast, save: data => post("official", { data }) });
-    } catch (_) { toast("Punctajul Oficial Live nu s-a putut încărca. Verifică internetul."); }
+      const r = await fetch(liveUrl(), { cache: "no-store" });
+      p = await r.json();
+      if (!r.ok) return toast(p.error || "Nu ai acces la POKER LIVE.");
+    } catch (_) { return toast("POKER LIVE nu s-a putut încărca. Verifică internetul."); }
+    const idTok = store.get(IDK) || token;
+    const postId = (route, body) => fetch("/api/" + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ token: idTok, dev: DEV }, body)) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Nu a mers."); return j; });
+    window.Official.open(p, { canWrite: !!p.canEdit, toast,
+      save: (data, extra) => postId("official", Object.assign({ data }, extra || {})),
+      admin: (cmd, body) => postId("adm_" + cmd, body || {}),
+      confirm: confirmBox, typed: (t, x, n, ok) => window.PokerAdmin.confirmName(t, x, n, ok),
+      print: blank => window.PokerAdmin.printSheet(ctx(), blank) });
   }
   // ---------- numele meselor și legătura cu meniul gazdei ----------
-  const roomTitle = () => !S ? "POKER KY" : S.practice ? "🎯 Poker Training" : S.mainRoom ? "🏆 POKER TOURNAMENT" : S.simpleRoom ? "♠ POKER SIMPLE GAME" : S.friendsRoom ? "🃏 Poker Friends" : "POKER KY";
+  const roomTitle = () => !S ? "POKER KY" : S.practice ? "🎯 Poker Training" : S.mainRoom ? "🟢 POKER TOURNAMENT" : S.simpleRoom ? "🔵 POKER SIMPLE GAME" : S.friendsRoom ? "🔴 POKER FRIENDS" : "POKER KY";
   function ctx() {
-    return { S: () => S, post, toast, esc, fmt, openOfficial, openDrawer, closeDrawer, goMyTable, goFriends, goMainTable, goHome, hardReload, showInstallHelp,
+    return { S: () => S, post, toast, esc, fmt, openOfficial, liveUrl, openDrawer, closeDrawer, goMyTable, goFriends, goMainTable, goHome, hardReload, showInstallHelp,
       subscribePush, notifHtml, appHtml, origin: location.origin, screen: () => screen, inviteAction, eventAction, invitePanelHtml, confirmBox,
       isAdmin: () => S ? !!S.admin : !!(HS && HS.admin) };
   }
@@ -529,6 +539,7 @@
     es.addEventListener("blocked", ev => { let msg = ""; try { msg = JSON.parse(ev.data).msg; } catch (_) {} blockedOut(msg); });
     es.addEventListener("admin", () => { if (S && S.admin && window.PokerAdmin) window.PokerAdmin.refresh(); });
     es.addEventListener("fscore", ev => { try { window.PokerAdmin && window.PokerAdmin.fscoreUpdate(JSON.parse(ev.data)); } catch (_) {} });
+    es.addEventListener("mute", () => { if (voiceOn) micOff(); toast("🔇 Gazda ți-a oprit microfonul."); });
     es.addEventListener("rtc", ev => { try { const m = JSON.parse(ev.data); onRtc(m.from, m.data); } catch (_) {} });
     es.onmessage = ev => {
       try {
@@ -555,7 +566,7 @@
     const d = (err && err.data) || {};
     if (d.needApproval) return waitApproval();
     if (d.blocked) return blockedOut(err.message);
-    if (d.notInvited) return goHome();
+    if (d.notInvited) { toast(err.message); return setTimeout(goHome, 1500); }
     return lost();
   }
   function blockedOut(msg) {
@@ -620,10 +631,10 @@
       if (!hubVer) hubVer = HS.appVersion; else if (HS.appVersion !== hubVer) showUpdateBar();
       if (!pushSent) { pushSent = true; subscribePush(false).then(ok => { if (!ok) pushSent = false; }); }
       if (screen === "hub") drawHub();
-      if (screen === "fempty" && HS.friendsInvited) hubGo("friends");
       if (HS.admin && window.PokerAdmin && HS.adminReqs !== drawHub._reqs) { drawHub._reqs = HS.adminReqs; window.PokerAdmin.refresh(); }
       hubInviteModal();
     };
+    hubEs.addEventListener("official", ev => { try { window.Official && window.Official.update(JSON.parse(ev.data)); } catch (_) {} });
     hubEs.addEventListener("blocked", ev => { let msg = ""; try { msg = JSON.parse(ev.data).msg; } catch (_) {} hubEs.close(); blockedOut(msg); });
     hubEs.onerror = async () => {
       if (hubEs.readyState !== EventSource.CLOSED) return;
@@ -646,18 +657,15 @@
     patch("hubHello", `Salut, <b>${esc(HS.name)}</b>!`);
     patch("hubAlerts", HS.admin && window.PokerAdmin ? window.PokerAdmin.alertsHtml(ctx()) : "");
     patch("hubLive", run && run.canEnter ? `<button class="livebar" data-act="hubGo" data-t="${TARGET[run.code]}"><span class="dotlive"></span><span>Se joacă acum la <b>${esc(run.label)}</b></span><b class="go">Intră ›</b></button>` : "");
-    patch("hubInv", HS.invites.map(iv => iv.friends
-      ? `<div class="invcard"><div>🃏 <b>${esc(iv.by)}</b> te invită la <b>Poker Friends</b></div><div class="share"><button class="btn primary" data-act="hubGo" data-t="friends" style="flex:1">Intră la masă</button></div></div>`
-      : `<div class="invcard"><div>🏆 <b>${esc(iv.by)}</b> te invită la <b>${esc(iv.label)}</b></div><div class="share"><button class="btn primary" data-act="hubAnswer" data-code="${iv.code}" data-ok="1" style="flex:1">✅ Particip</button><button class="btn" data-act="hubAnswer" data-code="${iv.code}" data-ok="0" style="flex:1">❌ Nu pot</button></div></div>`).join(""));
+    patch("hubInv", HS.invites.map(iv => `<div class="invcard"><div>🃏 <b>${esc(iv.by)}</b>: hai la joc la <b>${esc(iv.label)}</b>!</div><div class="share"><button class="btn primary" data-act="hubAnswer" data-code="${iv.code}" data-ok="1" style="flex:1">✅ Particip</button><button class="btn" data-act="hubAnswer" data-code="${iv.code}" data-ok="0" style="flex:1">❌ Nu pot</button></div></div>`).join(""));
     const live = c => run && run.code === c ? "● se joacă acum" : "";
+    const ac = HS.access || {};
     let g = "";
-    if (HS.admin) g += hubBtn("adminMenu", "👑", "Meniu gazdă", HS.adminReqs ? `${HS.adminReqs} ${HS.adminReqs === 1 ? "cerere așteaptă" : "cereri așteaptă"}` : "jucători, linkuri, blocări, copie", "gold");
-    if (!HS.guest) {
-      g += hubBtn("official", "📋", "Punctaj Oficial Live", "clasamentul turneului live");
-      g += hubBtn("hubGo", "🏆", "POKER TOURNAMENT", live("POKER8") || "turneul online", "", 'data-t="tournament"');
-      g += hubBtn("hubGo", "♠", "POKER SIMPLE GAME", live("SIMPLE") || "joc simplu, cu reintrare", "", 'data-t="simple"');
-    }
-    g += hubBtn("hubGo", "🃏", "Poker Friends", live("FRIENDS") || (HS.admin ? "masa ta cu prietenii" : HS.friendsInvited ? "ești invitat" : "doar cu invitația gazdei"), "", 'data-t="friends"');
+    if (HS.admin) g += hubBtn("adminMenu", "👑", "Meniu gazdă", HS.adminReqs ? `${HS.adminReqs} ${HS.adminReqs === 1 ? "cerere așteaptă" : "cereri așteaptă"}` : "jucători, acces, linkuri, copie", "gold");
+    if (ac.live) g += hubBtn("official", "🏆", "POKER LIVE", "clasamentul turneului live", "t-live");
+    if (ac.tournament) g += hubBtn("hubGo", "🟢", "POKER TOURNAMENT", live("POKER8") || "turneul online, cu punctaj", "t-green", 'data-t="tournament"');
+    if (ac.simple) g += hubBtn("hubGo", "🔵", "POKER SIMPLE GAME", live("SIMPLE") || "joc simplu, cu sau fără rebuy", "t-blue", 'data-t="simple"');
+    if (ac.friends) g += hubBtn("hubGo", "🔴", "POKER FRIENDS", live("FRIENDS") || "masa cu prietenii", "t-red", 'data-t="friends"');
     g += hubBtn("hubGo", "🎯", "Poker Training", "joci singur cu boții", "", 'data-t="training"');
     g += hubBtn("mySettings", "⚙️", "Setările mele", "poza, sunet, notificări, aplicația");
     patch("hubGrid", g);
@@ -672,14 +680,13 @@
     try { audio(); SND.win(); } catch (_) {}
     vib([300, 120, 300]);
     const md = document.createElement("div"); md.className = "modal";
-    md.innerHTML = `<div class="modal-box"><div style="font-size:52px">${iv.friends ? "🃏" : "🏆"}</div><h3>Invitație</h3><p class="hint"><b>${esc(iv.by)}</b> te invită la <b>${esc(iv.label)}</b>.</p>
-      ${iv.friends ? `<button class="btn primary wide" data-a="go">Intră la masă</button>` : `<button class="btn primary wide" data-a="yes">✅ Particip</button><button class="btn wide" data-a="no">❌ Nu pot acum</button>`}<button class="btn small" data-a="x">Mai târziu</button></div>`;
+    md.innerHTML = `<div class="modal-box"><div style="font-size:52px">🃏</div><h3>Hai la joc!</h3><p class="hint"><b>${esc(iv.by)}</b> te invită la <b>${esc(iv.label)}</b>.</p>
+      <button class="btn primary wide" data-a="yes">✅ Particip</button><button class="btn wide" data-a="no">❌ Nu pot acum</button><button class="btn small" data-a="x">Mai târziu</button></div>`;
     md.onclick = async e => {
       const b = e.target.closest("[data-a]"); if (!b) return;
       md.remove();
       try {
-        if (b.dataset.a === "go") return hubGo("friends");
-        if (b.dataset.a === "yes" || b.dataset.a === "no") { await post("hubAnswer", { code: iv.code, ok: b.dataset.a === "yes" }); toast(b.dataset.a === "yes" ? "Super! Ești în joc. ✅" : "Am anunțat gazda că nu poți acum."); }
+        if (b.dataset.a === "yes" || b.dataset.a === "no") { await post("hubAnswer", { code: iv.code, ok: b.dataset.a === "yes" }); if (b.dataset.a === "yes") return hubGo(TARGET[iv.code]); toast("Am anunțat gazda că nu poți acum."); }
       } catch (err) { toast(err.message); }
     };
     document.body.appendChild(md);
@@ -687,7 +694,7 @@
   async function hubGo(target) {
     try {
       const r = await post("hubGo", { target });
-      if (r.notInvited) return renderFriendsEmpty();
+      if (r.notInvited) return toast(`Nu ai acces la ${r.label || "această masă"}. Cere-i gazdei acces.`);
       store.set("poker:" + r.code, r.token);
       location.href = "/masa/" + r.code;
     } catch (err) { toast(err.message); }
@@ -697,7 +704,7 @@
     const a = b.dataset.act; audio();
     try {
       if (a === "hubGo") return await hubGo(b.dataset.t);
-      if (a === "hubAnswer") { await post("hubAnswer", { code: b.dataset.code, ok: b.dataset.ok === "1" }); return toast(b.dataset.ok === "1" ? "Super! Ești în joc. ✅" : "Am anunțat gazda că nu poți acum."); }
+      if (a === "hubAnswer") { await post("hubAnswer", { code: b.dataset.code, ok: b.dataset.ok === "1" }); if (b.dataset.ok === "1") return hubGo(TARGET[b.dataset.code]); return toast("Am anunțat gazda că nu poți acum."); }
       if (a === "official") return openOfficial();
       if (a === "mySettings") return openMySettings();
       if (a === "home") return goHome();
@@ -770,12 +777,10 @@
       <div class="hero"><div class="suits">♠<span class="r">♥</span><span class="r">♦</span>♣</div><h1>POKER KY</h1><p>Texas Hold'em pe fise, la masa voastră privată.</p></div>
       ${error ? `<p class="err">${esc(error)}</p>` : ""}
       <section class="panel"><h2>🔗 Intră cu linkul tău</h2><p class="hint">În aplicație intri cu linkul personal primit de la organizator pe WhatsApp. Deschide-l o dată și apoi aplicația te ține minte.</p></section>
-      <button class="btn wide" id="homeOfficial">📋 Punctaj Oficial Live</button>
       <section class="panel"><h2>🔑 Nu mai găsești linkul?</h2><p class="hint">Dacă ești în grupul POKER KY și ai pierdut linkul (sau ai șters datele browserului), cere acces gazdei. Când acceptă, intri imediat.</p>
         <button class="btn primary" id="homeAccess">🔑 Cere acces gazdei</button></section>
       <div class="share" style="justify-content:center"><button class="btn small" id="homeReload">🔄 Actualizează</button></div></div>`;
     document.getElementById("homeReload").onclick = hardReload;
-    document.getElementById("homeOfficial").onclick = openOfficial;
     document.getElementById("homeAccess").onclick = () => window.PokerAdmin.askAccess({ toast });
   }
 
@@ -795,7 +800,7 @@
   let invShownAt = 0, invModal = null;
   const invWhat = () => S.event && !S.event.done && S.event.type === "simplu" ? "joc" : "turneu";
   function invitePanelHtml() {
-    if (!S || S.practice || S.friendsRoom) return "";
+    if (!S || S.practice) return "";
     const inv = S.invite, me = S.players.find(p => p.me);
     if (!S.isHost) {
       if (!inv || !(inv.to || []).includes(me.id)) return "";
@@ -878,6 +883,7 @@
       return;
     }
     draft = JSON.parse(JSON.stringify(S.settings)); draftDirty = false;
+    if (S.tableRoom) return buildTableLobby();
     const named = S.mainRoom || S.simpleRoom || S.friendsRoom;
     const sub = S.mainRoom ? "Turneul online: mai multe jocuri, cu punctaj" : S.simpleRoom ? "Joc simplu, cu reintrare (rebuy)" : S.friendsRoom ? "Cu prietenii, după regulile turneului · doar cu invitația gazdei" : "";
     $app.innerHTML = `<div class="wrap">${homeBar()}
@@ -906,6 +912,149 @@
       try { await post("addplayer", { name: n }); inp.value = ""; toast(`${n} a fost adăugat. Trimite-i linkul.`); } catch (err) { toast(err.message); }
     };
   }
+  // ======== mesele grupului: 🎮 Joc · 👥 Jucători · 💰 Conturi · ⚙️ Setări ========
+  let lobbyTab = "joc";
+  const LTABS = [["joc", "🎮 Joc"], ["jucatori", "👥 Jucători"], ["conturi", "💰 Conturi"], ["setari", "⚙️ Setări"]];
+  const roomSub = () => S.mainRoom ? "Turneul online: mai multe jocuri, cu punctaj" : S.simpleRoom ? "Joc simplu, cu sau fără rebuy" : "Masa cu prietenii: cu sau fără rebuy";
+  function buildTableLobby() {
+    $app.innerHTML = `<div class="wrap tlobby tc-${esc(S.settings.tableColor || "verde")}" id="tlobby">${homeBar()}
+      <div class="hero"><h1>${esc(roomTitle())}</h1><p>${roomSub()}</p></div>
+      <div id="adminAlerts"></div><div id="navArea" class="navarea"></div>
+      <div class="ltabs" id="ltabs"></div>
+      <div class="pane" data-pane="joc">
+        <section class="panel"><h2>${S.mainRoom ? "Turneul" : "Jocul"}</h2><div id="eventArea"></div></section>
+        <div id="invArea"></div><div id="startArea"></div><div id="moneyArea"></div><div id="results"></div>
+        <section class="panel"><div id="mySit"></div></section>
+        <div class="share"><button class="btn" data-act="${S.friendsRoom ? "fscore" : "score"}" style="flex:1">🏆 Punctaj</button><button class="btn" data-act="drawer" style="flex:1">💬 Chat și sunet</button></div></div>
+      <div class="pane" data-pane="jucatori" hidden>
+        <section class="panel"><h2>La masă <span class="aside" id="pcount"></span></h2><div id="plistTools"></div><div class="plist" id="plist"></div></section>
+        <div id="peopleArea"></div><div id="botArea"></div>
+        <section class="panel"><h2>Locurile la masă</h2><p class="hint">Atinge un loc liber ca să te muți acolo.</p><div class="seatmap" id="seatmap"></div><div id="shuffleArea"></div></section></div>
+      <div class="pane" data-pane="conturi" hidden><div id="acctArea"><p class="hint">Se încarcă…</p></div></div>
+      <div class="pane" data-pane="setari" hidden><div id="feeArea"></div><section class="panel"><h2>Setările mesei</h2><div id="settings"></div><div id="setSave"></div></section></div>
+      ${homeBar()}</div>`;
+    $app.onclick = lobbyClick; $app.oninput = settingsInput; $app.onchange = settingsInput; $app.onsubmit = e => e.preventDefault();
+  }
+  function updateTableLobby() {
+    const lb = document.getElementById("tlobby"); if (lb) lb.className = `wrap tlobby tc-${S.settings.tableColor || "verde"}`;
+    patch("ltabs", LTABS.map(([k, l]) => `<button class="${k === lobbyTab ? "on" : ""}" data-act="ltab" data-t="${k}">${l}</button>`).join(""));
+    document.querySelectorAll("[data-pane]").forEach(el => el.hidden = el.dataset.pane !== lobbyTab);
+    patch("navArea", navHtml());
+    patch("adminAlerts", window.PokerAdmin.alertsHtml(ctx()));
+    // 🎮 Joc
+    patch("eventArea", eventHtml());
+    patch("invArea", invitePanelHtml());
+    patch("moneyArea", moneyHtml());
+    patch("results", resultsHtml());
+    const mine = S.players.find(p => p.me);
+    patch("mySit", `<label class="switch"><input type="checkbox" data-act="sitToggle" ${mine.sitOut ? "checked" : ""}> Nu joc jocul următor (stau deoparte)</label>`);
+    // 👥 Jucători
+    patch("pcount", `${S.players.filter(p => !p.bot).length}${S.players.some(p => p.bot) ? " + boți" : ""}`);
+    patch("plistTools", S.isHost ? `<div class="share"><button class="btn primary" data-act="sendInvite">📨 Invită toți („Hai la joc”)</button></div><p class="hint">📨 trimite o notificare pe telefon; cine apasă „Particip” intră la masă.</p>` : "");
+    patch("plist", playersHtml(false));
+    patch("peopleArea", peopleHtml());
+    const bots = S.players.filter(p => p.bot).length, fee = S.money ? S.money.fee : 0;
+    patch("botArea", S.isHost ? `<section class="panel"><h2>🤖 Boți</h2>${fee ? `<p class="hint">Boții se pot adăuga doar când Taxa Participare este 0 (acum: ${fee} lei). Boții nu intră niciodată la bani.</p>` : `<p class="hint">Completează masa cu boți care joacă singuri. Boții nu intră la bani.${bots ? ` La masă sunt ${bots} boți.` : ""}</p>
+      <div class="share"><button class="btn" data-act="addbot">+ Adaugă un bot</button>${bots ? `<button class="btn" data-act="removebots">Scoate boții</button>` : ""}</div>`}</section>` : "");
+    let sm = "";
+    for (let i = 0; i < S.settings.maxPlayers; i++) {
+      const p = S.players.find(x => x.seat === i);
+      sm += `<button class="seatbtn ${p ? "taken" : ""} ${p && p.me ? "mine" : ""}" data-act="seat" data-seat="${i}" ${p ? "disabled" : ""}><span class="n">Locul ${i + 1}</span><span class="who">${p ? esc(p.name) : "liber"}</span></button>`;
+    }
+    patch("seatmap", sm);
+    patch("shuffleArea", S.isHost ? `<button class="btn small" data-act="shuffle">Amestecă locurile la întâmplare</button>` : "");
+    // 💰 Conturi
+    if (lobbyTab === "conturi") loadLedger();
+    // ⚙️ Setări
+    patch("feeArea", feeHtml());
+    if (!draftDirty) draft = JSON.parse(JSON.stringify(S.settings));
+    patch("settings", S.isHost ? settingsForm(false) : settingsRead());
+    updateStartArea();
+  }
+  // 💰 Taxa Participare și tabelul câștigurilor
+  const lei = n => fmt(n) + " lei";
+  function moneyHtml() {
+    const m = S.money; if (!m) return "";
+    if (!m.fee) return `<section class="panel"><h2>💰 Taxa Participare</h2><p class="hint">Fără taxă: se joacă fără bani.${S.isHost ? " Taxa o pui în ⚙️ Setări, înainte de joc." : ""}</p></section>`;
+    return `<section class="panel"><h2>💰 Taxa: ${lei(m.fee)}</h2><p class="hint">Taxa Participare, de jucător, la fiecare joc.</p>${payoutTable(m)}</section>`;
+  }
+  function payoutTable(m) {
+    const rows = (m.preview || []).filter(x => x.pot);
+    return `<h3 class="sub">📊 Tabel câștiguri</h3><div class="tw"><table class="res"><thead><tr><th>Jucători</th><th>Pot</th><th>Locul 1</th><th>Locul 2</th></tr></thead><tbody>${rows.map(x => `<tr><td>${x.n}</td><td>${lei(x.pot)}</td><td class="pts">${lei(x.w1)}</td><td>${lei(x.w2)}</td></tr>`).join("")}</tbody></table></div>
+      <p class="hint">Sub 5 jucători nu se pune taxă. Fiecare rebuy mai pune o taxă în pot; atunci câștigurile cresc în aceleași proporții (rotunjite la leu). Boții nu intră la bani.</p>`;
+  }
+  function liveMoneyHtml() {
+    const m = S.money; if (!m || !m.game) return "";
+    const g = m.game;
+    if (!g.po) return `<p class="hint">💰 Jocul acesta: ${esc(g.why || "fără bani")}.</p>`;
+    return `<div class="livemoney"><div><span>Locul 1</span><b>${lei(g.po.w1)}</b></div><div><span>Locul 2</span><b>${lei(g.po.w2)}</b></div><div><span>Pot</span><b>${lei(g.po.pot)}</b><small>${g.n} jucători${g.rebuys ? ` + ${g.rebuys} rebuy` : ""}</small></div></div>`;
+  }
+  function feeHtml() {
+    const m = S.money; if (!m) return "";
+    if (!S.isHost) return `<section class="panel"><h2>💰 Taxa Participare</h2><p>${m.fee ? `<b>${lei(m.fee)}</b> de jucător, la fiecare joc.` : "Fără taxă (0 lei)."}</p></section>`;
+    return `<section class="panel"><h2>💰 Taxa Participare</h2><div class="share"><input class="t num" id="feeIn" type="number" inputmode="numeric" min="0" step="5" value="${m.fee}" style="width:120px"><span>lei de jucător, la fiecare joc</span><button class="btn primary" data-act="saveFee">Salvează taxa</button></div>
+      <p class="hint">0 = fără bani (doar atunci poți adăuga boți). Taxa nu se poate schimba în timpul jocului. Sub 5 jucători reali nu se pune taxă.</p></section>`;
+  }
+  // 👥 cine are acces la masă, cine e blocat aici, cine nu are acces (doar gazda)
+  function peopleHtml() {
+    if (!S.isHost || !S.people) return "";
+    const blk = S.people.filter(x => x.tblock), no = S.people.filter(x => !x.access && !x.tblock);
+    let h = "";
+    if (blk.length) h += `<section class="panel"><h2>🔒 Blocați la această masă</h2><div class="plist">${blk.map(x => `<div class="pl"><span class="dot ${isOn(x.name) ? "on" : ""}"></span><span class="nm">${esc(x.name)}</span><button class="btn small primary" data-act="tUnblock" data-name="${esc(x.name)}">🔓 Deblochează</button></div>`).join("")}</div><p class="hint">După deblocare intră cu același link.</p></section>`;
+    if (no.length) h += `<details class="panel admsec"><summary><span>➕ Fără acces la masa asta</span><span class="aside">${no.length}</span></summary><div class="plist">${no.map(x => `<div class="pl"><span class="dot ${isOn(x.name) ? "on" : ""}"></span><span class="nm">${esc(x.name)}</span>${x.guest ? '<span class="tag muted">invitat</span>' : ""}<button class="btn small" data-act="tGive" data-name="${esc(x.name)}">✅ Dă acces</button></div>`).join("")}</div></details>`;
+    return h;
+  }
+  // 💰 Conturi: Contul meu, ceilalți jucători, istoric
+  let ledgerCache = null, ledgerBusy = false, acctSel = null;
+  async function loadLedger(force) {
+    if (!S || !S.money || ledgerBusy) return;
+    if (!force && ledgerCache && ledgerCache.code === S.code && ledgerCache.v === S.money.ledgerV) { patch("acctArea", acctHtml()); return; }
+    ledgerBusy = true;
+    try {
+      const r = await fetch(`/api/ledger?code=${encodeURIComponent(S.code)}&token=${encodeURIComponent(token)}&dev=${encodeURIComponent(DEV)}`, { cache: "no-store" });
+      const j = await r.json(); if (r.ok) { ledgerCache = j; ledgerCache.v = S.money.ledgerV; }
+    } catch (_) {}
+    ledgerBusy = false;
+    patch("acctArea", acctHtml());
+  }
+  function acctStats(games) {
+    const st = {};
+    const one = n => st[n] = st[n] || { name: n, bal: 0, games: 0, w1: 0, w2: 0, list: [] };
+    games.forEach(g => {
+      Object.entries(g.paid || {}).forEach(([n, amt]) => { const x = one(n); x.games++; x.bal -= amt; x.list.push({ g, d: -amt }); });
+      [["w1", g.w1], ["w2", g.w2]].forEach(([k, w]) => { if (!w) return; const x = one(w.name); x.bal += w.amt; x[k]++; const it = x.list.find(i => i.g === g); if (it) it.d += w.amt; else x.list.push({ g, d: w.amt }); });
+    });
+    return st;
+  }
+  const signed = n => `<b class="${n > 0 ? "pos" : n < 0 ? "neg" : ""}">${n > 0 ? "+" : ""}${lei(n)}</b>`;
+  const fdate = t => { const d = new Date(t); return d.toLocaleDateString("ro-RO") + " " + d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" }); };
+  function acctHtml() {
+    const L = ledgerCache; if (!L || L.code !== S.code) return `<p class="hint">Se încarcă…</p>`;
+    const st = acctStats(L.games), meName = (S.players.find(p => p.me) || {}).name, mine = st[meName] || { bal: 0, games: 0, w1: 0, w2: 0, list: [] };
+    let h = `<section class="panel me-acct ${mine.bal > 0 ? "plus" : mine.bal < 0 ? "minus" : ""}"><h2>👤 Contul meu<span class="aside">din ${fdate(L.since)}</span></h2>
+      <div class="bigbal">${signed(mine.bal)}</div><p class="hint">${mine.games} ${mine.games === 1 ? "joc jucat" : "jocuri jucate"} cu taxă · locul 1 de ${mine.w1} ori · locul 2 de ${mine.w2} ori</p>
+      <p class="hint">Taxa acum: ${L.fee ? lei(L.fee) + " / joc" : "fără taxă"}.</p></section>`;
+    const list = Object.values(st).sort((a, b) => b.bal - a.bal);
+    h += `<section class="panel"><h2>👥 Toți jucătorii</h2>${list.length ? `<div class="plist">${list.map(x => `<button class="acctrow ${x.name === acctSel ? "on" : ""}" data-act="acctSel" data-name="${esc(x.name)}"><span class="nm">${esc(x.name)}${x.name === meName ? " (tu)" : ""}</span><span class="muted">${x.games} ${x.games === 1 ? "joc" : "jocuri"} · 🥇${x.w1} · 🥈${x.w2}</span>${signed(x.bal)}</button>${x.name === acctSel ? acctDetail(x) : ""}`).join("")}</div><p class="hint">Atinge un nume ca să vezi fiecare joc.</p>` : `<p class="hint">Încă nu s-a jucat niciun joc cu taxă de la ultimul reset.</p>`}</section>`;
+    if (L.canEdit) h += `<section class="panel"><h2>🔄 Reset conturi</h2><button class="btn red" data-act="ledgerReset">🔄 Reset conturi ${esc(roomTitle().replace(/^\S+\s/, ""))}</button><p class="hint">Toate balanțele de la această masă pornesc de la zero. Perioada de acum se păstrează la „Istoric”.</p></section>`;
+    if (L.history && L.history.length) h += `<section class="panel"><h2>📜 Istoric</h2>${L.history.slice().reverse().map(p => { const s2 = Object.values(acctStats(p.games || [])).sort((a, b) => b.bal - a.bal); return `<details class="evbox"><summary><b>${fdate(p.from)} – ${fdate(p.to)}</b> <span class="muted">· ${(p.games || []).length} jocuri</span></summary><div class="tw"><table class="res"><tbody>${s2.map(x => `<tr><td class="nm">${esc(x.name)}</td><td>${x.games} jocuri</td><td>${signed(x.bal)}</td></tr>`).join("")}</tbody></table></div></details>`; }).join("")}</section>`;
+    return h;
+  }
+  function acctDetail(x) {
+    return `<div class="acctdet">${x.list.slice().reverse().map(i => `<div class="ad"><span>${fdate(i.g.at)} · ${esc(i.g.label || "Joc")}<small>${i.g.n} jucători · pot ${lei(i.g.pot)}${i.g.w1 && i.g.w1.name === x.name ? " · 🥇 locul 1" : i.g.w2 && i.g.w2.name === x.name ? " · 🥈 locul 2" : ""}</small></span>${signed(i.d)}</div>`).join("")}</div>`;
+  }
+  async function tableLobbyAction(a, b) {
+    if (a === "ltab") { lobbyTab = b.dataset.t; updateTableLobby(); window.scrollTo(0, 0); return true; }
+    if (a === "saveFee") { const v = Number((document.getElementById("feeIn") || {}).value); await post("fee", { fee: v }); toast(v ? `Taxa Participare: ${v} lei / joc.` : "Fără taxă."); return true; }
+    if (a === "acctSel") { acctSel = acctSel === b.dataset.name ? null : b.dataset.name; patch("acctArea", acctHtml()); return true; }
+    if (a === "ledgerReset") { if (await confirmBox("🔄 Reset conturi", `Toate balanțele de la ${esc(roomTitle())} pornesc de la zero. Perioada de acum se păstrează în Istoric.`, "🔄 Da, resetează")) { await post("ledgerReset"); toast("Conturile au fost resetate."); loadLedger(true); } return true; }
+    if (a === "tBlock") { if (await confirmBox("🔒 Blochează la această masă", `<b>${esc(b.dataset.name)}</b> nu mai poate intra la ${esc(roomTitle())}. La celelalte mese și în POKER LIVE rămâne cum e.`, "🔒 Da, blochează")) { await post("adm_pTBlock", { name: b.dataset.name, code: S.code, on: true }); toast(`${b.dataset.name} a fost blocat la această masă.`); } return true; }
+    if (a === "tUnblock") { await post("adm_pTBlock", { name: b.dataset.name, code: S.code, on: false }); toast(`${b.dataset.name} poate intra din nou, cu același link.`); return true; }
+    if (a === "tGive") { await post("adm_pAccess", { name: b.dataset.name, key: TARGET[S.code], on: true }); toast(`${b.dataset.name} are acum acces la această masă.`); return true; }
+    if (a === "evRebuy") { store.set("poker:rebuy:" + S.code, b.dataset.v); rerenderChooser(); return true; }
+    return false;
+  }
+  const rebuyChoice = () => (store.get("poker:rebuy:" + (S && S.code)) ?? (S && S.friendsRoom ? "0" : "1")) === "1";
   function copy(text) {
     const done = () => toast("Link copiat. Trimite-l pe WhatsApp sau SMS.");
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, selectLink);
@@ -973,34 +1122,31 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     const ev = S.event;
     const fixed = S.mainRoom ? "turneu" : (S.simpleRoom || S.friendsRoom) ? "simplu" : null;
     const t = fixed || evType;
-    const cur = ev && !ev.done ? `<p class="evnow">${ev.type === "turneu" ? `🏆 <b>${esc(ev.name)}</b> · urmează jocul ${ev.gamesDone + 1} din ${ev.totalGames}` : `♠ <b>${esc(ev.name)}</b>`}${ev.scoring ? " · cu punctaj" : ""}</p>` : "";
+    const cur = ev && !ev.done ? `<p class="evnow">${ev.type === "turneu" ? `🏆 <b>${esc(ev.name)}</b> · urmează jocul ${ev.gamesDone + 1} din ${ev.totalGames}` : `♠ <b>${esc(ev.name)}</b>${S.simpleRoom || S.friendsRoom ? (ev.rebuy ? " · cu rebuy" : " · fără rebuy") : ""}`}${ev.scoring ? " · cu punctaj" : ""}</p>` : "";
     if (!S.isHost) return cur || `<p class="hint">Gazda pornește jocul. Primești invitație pe ecranul Home.</p>`;
     if (ev && !ev.done && !chooserOpen) return cur + `<button class="btn small" data-act="chooser">${fixed === "turneu" ? "Turneu nou" : fixed === "simplu" ? "Joc nou" : "Schimbă: joc sau turneu nou"}</button>`;
     return cur + `<div class="chooser">
       ${fixed ? "" : `<div class="seg2"><button class="${t === "simplu" ? "on" : ""}" data-act="evType" data-v="simplu">Joc simplu</button><button class="${t === "turneu" ? "on" : ""}" data-act="evType" data-v="turneu">Turneu</button></div>`}
-      ${t === "turneu" ? `<label class="f">Câte jocuri are turneul<input class="t num" type="number" id="evGames" min="1" max="50" value="${evGames}"></label><label class="switch"><input type="checkbox" id="evScoring" ${evScoring ? "checked" : ""}> Cu punctaj (locul 1 = 8 p … locul 8 = 1 p)</label>` : (S.friendsRoom ? `<p class="hint">Un joc, după regulile turneului: fără reintrare. Cine vine după start intră doar dacă îl accepți.</p>` : `<p class="hint">Un singur joc. Reintrarea (rebuy) se setează mai jos, în Setările mesei.</p>`)}
-      ${S.friendsRoom ? "" : `<button class="btn primary wide" data-act="newEventInvite">📨 Invită toți și așteaptă răspunsurile</button>`}
-      <button class="btn wide ${S.friendsRoom ? "primary" : ""}" data-act="newEvent">${t === "turneu" ? "Pornește turneul acum" : "Pornește jocul acum"}${S.friendsRoom ? "" : " (fără invitație)"}</button>
+      ${t === "turneu" ? `<label class="f">Câte jocuri are turneul<input class="t num" type="number" id="evGames" min="1" max="50" value="${evGames}"></label><label class="switch"><input type="checkbox" id="evScoring" ${evScoring ? "checked" : ""}> Cu punctaj (locul 1 = 8 p … locul 8 = 1 p)</label>` : rebuySeg()}
+      <button class="btn primary wide" data-act="newEventInvite">📨 Invită toți și așteaptă răspunsurile</button>
+      <button class="btn wide" data-act="newEvent">${t === "turneu" ? "Pornește turneul acum" : "Pornește jocul acum"} (fără invitație)</button>
       ${ev && !ev.done ? `<button class="btn small" data-act="chooserClose">Înapoi</button>` : ""}</div>`;
   }
 
+  function rebuySeg() {
+    if (!(S.simpleRoom || S.friendsRoom)) return `<p class="hint">Un singur joc. Reintrarea (rebuy) se setează mai jos, în Setările mesei.</p>`;
+    const on = rebuyChoice(), s2 = S.settings;
+    return `<div class="seg2"><button class="${on ? "on" : ""}" data-act="evRebuy" data-v="1">Cu rebuy</button><button class="${on ? "" : "on"}" data-act="evRebuy" data-v="0">Fără rebuy</button></div>
+      <p class="hint">${on ? `Cine iese poate reintra până la nivelul ${s2.rebuyUntilLevel}, de cel mult ${s2.rebuyMax} ori (se schimbă în ⚙️ Setări).${S.money && S.money.fee ? ` Fiecare rebuy pune încă ${S.money.fee} lei în pot.` : ""}` : "Fără reintrare: cine iese a terminat jocul."} ${S.friendsRoom ? "Cine vine după start intră doar dacă îl accepți." : ""}</p>`;
+  }
   const isOn = n => !!(S && S.online && S.online.includes(String(n).toLowerCase()));
   function linkBtns(name, link, guest) {
     if (!link) return "";
     const full = location.origin + link;
-    const msg = guest ? `Salut ${name}! Te invit la Poker Friends. Acesta e linkul tău personal: ${full} (merge doar pe telefonul tău, după ce te accept).` : `Salut ${name}! Linkul tău pentru POKER KY: ${full}`;
+    const msg = guest ? `Salut ${name}! Te invit la POKER KY. Acesta e linkul tău personal: ${full} (merge doar pe telefonul tău, după ce te accept).` : `Salut ${name}! Linkul tău pentru POKER KY: ${full}`;
     return `<button class="btn small" data-act="copyLink" data-l="${esc(full)}">📋 Link</button><a class="btn small wa" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">📲 WhatsApp</a>`;
   }
   function playersHtml(inGame) {
-    // Poker Friends, gazda: toți cei pe care îi poate invita
-    if (S.friendsRoom && S.admin && S.people) {
-      const at = new Set(S.players.map(p => p.name.toLowerCase()));
-      let h = S.players.filter(p => p.me).map(p => `<div class="pl"><span class="dot on"></span><span class="nm">${esc(p.name)}</span><span class="tag">Gazdă</span><span class="tag">Tu</span></div>`).join("");
-      h += S.people.map(x => `<div class="pl"><span class="dot ${isOn(x.name) ? "on" : ""}"></span><span class="nm">${esc(x.name)}</span>${x.kind === "guest" ? '<span class="tag muted">prieten</span>' : ""}${x.invited ? `<span class="tag">✅ invitat${at.has(x.name.toLowerCase()) ? " · la masă" : ""}</span>` : ""}
-        <div class="share">${linkBtns(x.name, x.link, x.kind === "guest")}${x.invited ? `<button class="btn small" data-act="adm:fInvite" data-name="${esc(x.name)}" data-on="0">✖ Scoate invitația</button>` : `<button class="btn small primary" data-act="adm:fInvite" data-name="${esc(x.name)}" data-on="1">📨 Invită</button>`}</div></div>`).join("");
-      h += S.players.filter(p => p.bot).map(p => `<div class="pl"><span class="dot on"></span><span class="nm">${esc(p.name)}</span><span class="tag muted">bot</span><button class="btn small" data-act="kick" data-id="${p.id}" data-label="Scoate">Scoate</button></div>`).join("");
-      return h;
-    }
     const inv = S.invite, named = S.mainRoom || S.simpleRoom || S.friendsRoom;
     return S.players.map(p => {
       let tags = "";
@@ -1015,7 +1161,8 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
       let ctrl = "";
       if (S.isHost && named && !p.me && !p.bot) {
         const an = inv && inv.answers[p.id];
-        ctrl = `<div class="share">${linkBtns(p.name, S.links && S.links[p.name.toLowerCase()], false)}${an === "da" ? "" : `<button class="btn small primary" data-act="invOne" data-name="${esc(p.name)}">📨 Invită</button>`}</div>`;
+        const pp = (S.people || []).find(x => x.name.toLowerCase() === p.name.toLowerCase());
+        ctrl = `<div class="share">${pp ? linkBtns(p.name, pp.link, pp.guest) : ""}${an === "da" ? "" : `<button class="btn small primary" data-act="invOne" data-name="${esc(p.name)}">📨 Invită</button>`}${pp ? `<button class="btn small" data-act="tBlock" data-name="${esc(p.name)}">🔒 Blochează aici</button>` : ""}</div>`;
       } else if (S.isHost && !p.me && (p.bot || !named) && !S.practice) ctrl = `<button class="btn small" data-act="kick" data-id="${p.id}" data-label="Scoate">Scoate</button>`;
       const on = p.bot || (named ? isOn(p.name) : p.connected);
       return `<div class="pl"><span class="dot ${on ? "on" : ""}" title="${on ? "online" : "offline"}"></span><span class="nm">${esc(p.name)}</span>${tags}${ctrl}</div>`;
@@ -1032,6 +1179,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
       patch("startArea", `<button class="btn primary wide" data-act="practiceStart">▶ ${S.event ? "Joc nou" : "Începe jocul"}</button>`);
       return;
     }
+    if (S.tableRoom) return updateTableLobby();
     patch("navArea", navHtml());
     patch("adminAlerts", window.PokerAdmin.alertsHtml(ctx()));
     patch("eventArea", eventHtml());
@@ -1040,7 +1188,6 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     const botsOk = !(S.mainRoom || S.simpleRoom);
     patch("botArea", S.isHost && botsOk ? `<section class="panel"><h2>🤖 Boți</h2><p class="hint">Completează masa cu boți care joacă singuri.${bots ? ` La masă sunt ${bots} boți.` : ""}</p>
       <div class="share"><button class="btn" data-act="addbot">+ Adaugă un bot</button>${bots ? `<button class="btn" data-act="removebots">Scoate boții</button>` : ""}</div></section>` : "");
-    patch("friendsTools", S.friendsRoom && S.admin ? `<div class="share"><button class="btn red" data-act="adm:fClose">🔒 Închide masa Poker Friends</button></div><p class="hint">Invitația îi deschide masa jucătorului. „Închide masa” scoate toate invitațiile; o redeschizi oricând invitând din nou.</p>` : "");
     const mine = S.players.find(p => p.me);
     patch("mySit", `<label class="switch"><input type="checkbox" data-act="sitToggle" ${mine.sitOut ? "checked" : ""}> Nu joc jocul următor (stau deoparte)</label>`);
     patch("results", resultsHtml());
@@ -1059,6 +1206,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
   }
   function updateStartArea() {
     const n = S.players.length;
+    patch("setSave", S.isHost && draftDirty ? `<button class="btn primary wide" data-act="saveSettings">💾 Salvează setările</button>` : "");
     patch("startArea", S.isHost
       ? `${draftDirty ? `<button class="btn wide" data-act="saveSettings" style="margin-bottom:10px">Salvează setările</button>` : ""}${S.event && !S.event.done ? `<button class="btn primary wide" data-act="start" ${n < 2 ? "disabled" : ""}>${S.event.type === "turneu" ? `Începe jocul ${S.event.gamesDone + 1} din ${S.event.totalGames}` : "Începe jocul"}${S.invite ? ` (${S.players.filter(p => p.bot || p.me || S.invite.answers[p.id] === "da").length} participă)` : ""}</button>` : `<p class="hint" style="text-align:center">${S.mainRoom ? "Pornește turneul de mai sus." : (S.simpleRoom || S.friendsRoom) ? "Pornește jocul de mai sus." : "Alege mai sus: joc simplu sau turneu."}</p>`}${n < 2 ? `<p class="hint" style="text-align:center">Este nevoie de cel puțin 2 jucători.</p>` : ""}`
       : `<div class="panel"><p class="hint" style="text-align:center">Așteptăm ca gazda să pornească jocul…</p><button class="btn small" data-act="leave" data-label="Ieși de la masă">Ieși de la masă</button></div>`);
@@ -1071,7 +1219,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
       <span>Timp de gândire</span><b>${s.turnSec} sec${s.timeBankSec ? ` + buton de ${s.timeBankSec} sec extra` : ""}</b>
       <span>Dublare blind-uri</span><b>${s.doubleAt3 ? `când rămân ${s.doubleFrom} jucători` : "nu"}</b>
       <span>Blind-urile cresc și la eliminare</span><b>${s.bustLevelUp ? "da, la fiecare jucător ieșit" : "nu"}</b>
-      <span>Reintrare (doar la joc simplu)</span><b>${s.rebuyUntilLevel ? `până la nivelul ${s.rebuyUntilLevel}, de ${s.rebuyMax} ori` : "nu"}</b>
+      <span>Reintrare (rebuy)</span><b>${S.mainRoom ? "nu, la turneu" : s.rebuyUntilLevel ? `dacă gazda alege „cu rebuy”: până la nivelul ${s.rebuyUntilLevel}, de ${s.rebuyMax} ori` : "nu"}</b>
       <span>Intrare în timpul jocului</span><b>joc simplu: direct · turneu: cu acordul gazdei</b>
       <span>Pauze</span><b>${s.breakEveryMin ? `${s.breakMin} min la fiecare ${s.breakEveryMin} min` : "nu"}</b>
       <span>Culoarea mesei</span><b>${COLOR_NAMES[s.tableColor] || s.tableColor}</b></div>
@@ -1095,7 +1243,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
       <p class="hint">După ultimul nivel, blind-urile se dublează automat.</p>
     <h3 class="sub">Intrări și reintrări</h3>
     <p class="hint">La jocul simplu, cine se conectează intră direct (de la mâna următoare). La turneu, cine vrea să intre după start îți trimite o cerere pe care o accepți sau o refuzi.</p>
-    ${S.mainRoom || S.friendsRoom ? `<p class="hint">${S.friendsRoom ? "La Poker Friends se joacă după regulile turneului: fără reintrare." : "La turneu nu există reintrare."}</p>` : `<div class="settings">${num("rebuyUntilLevel", "Reintrare (doar la joc simplu) până la nivelul (0 = fără)", 0, 1)}${num("rebuyMax", "Câte reintrări are un jucător", 1, 1)}</div>`}
+    ${S.mainRoom ? `<p class="hint">La turneu nu există reintrare.</p>` : `<div class="settings">${num("rebuyUntilLevel", "Reintrare (când alegi „cu rebuy” la pornire) până la nivelul", 0, 1)}${num("rebuyMax", "Câte reintrări are un jucător", 1, 1)}</div>`}
     <label class="switch"><input type="checkbox" data-k="shuffleSeats" ${d.shuffleSeats ? "checked" : ""}> Amestecă locurile la începutul fiecărui joc</label>
     <h3 class="sub">Pauze</h3>
     <div class="settings">${num("breakEveryMin", "Pauză la fiecare (minute, 0 = fără)", 0, 5)}${num("breakMin", "Durata pauzei (minute)", 1, 1)}</div>
@@ -1135,6 +1283,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     const a = b.dataset.act;
     try {
       if (await settingsAction(a, b)) return;
+      if (await tableLobbyAction(a, b)) return;
       if (await eventAction(a, b)) return;
       if (await practiceAction(a, b)) return;
       if (await inviteAction(a, b)) return;
@@ -1177,7 +1326,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     if (a === "newEventInvite") {
       readChooser(b.closest(".chooser"));
       if (draftDirty) { await post("settings", { settings: draft }); draftDirty = false; }
-      await post("event", { type: S.mainRoom ? "turneu" : (S.simpleRoom || S.friendsRoom) ? "simplu" : evType, scoring: evScoring, totalGames: evGames, startNow: false });
+      await post("event", { type: S.mainRoom ? "turneu" : (S.simpleRoom || S.friendsRoom) ? "simplu" : evType, scoring: evScoring, totalGames: evGames, startNow: false, rebuy: rebuyChoice() });
       await post("invite");
       chooserOpen = false; toast("Invitația a fost trimisă. Vezi mai jos cine participă.");
       return true;
@@ -1186,7 +1335,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
       const box = b.closest(".chooser"); readChooser(box);
       if (a === "newEventNow" && !confirmed("newEventNow", b, "Jocul curent se oprește. Apasă din nou")) return true;
       if (draftDirty) { await post("settings", { settings: draft }); draftDirty = false; }
-      await post("event", { type: S.mainRoom ? "turneu" : (S.simpleRoom || S.friendsRoom) ? "simplu" : evType, scoring: evScoring, totalGames: evGames, startNow: a === "newEventNow" || S.players.length >= 2 });
+      await post("event", { type: S.mainRoom ? "turneu" : (S.simpleRoom || S.friendsRoom) ? "simplu" : evType, scoring: evScoring, totalGames: evGames, startNow: a === "newEventNow" || S.players.length >= 2, rebuy: rebuyChoice() });
       chooserOpen = false;
       return true;
     }
@@ -1214,7 +1363,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     $app.onclick = tableClick; $app.oninput = tableInput; $app.onchange = null;
     $app.innerHTML = `<div class="game">
       <div class="topbar"><div class="lvl"><span class="bl num" id="tbBlinds"></span><span class="meta" id="tbMeta"></span><span class="clock num" id="tbClock"></span></div>
-        <button class="iconbtn" data-act="home" aria-label="Home">🏠</button><button class="iconbtn" data-act="${S.friendsRoom ? "fscore" : "score"}" aria-label="Punctaj">🏆</button><button class="iconbtn" data-act="sound" aria-label="Volum">${muted ? "🔇" : "🔊"}</button><button class="iconbtn" data-act="drawer">💬<span id="chatBadge"></span></button><span id="hostBtn"></span></div>
+        <button class="iconbtn" data-act="home" aria-label="Home">🏠</button><span id="tbMoney"></span><button class="iconbtn" data-act="${S.friendsRoom ? "fscore" : "score"}" aria-label="Punctaj">🏆</button><button class="iconbtn" data-act="sound" aria-label="Volum">${muted ? "🔇" : "🔊"}</button><button class="iconbtn" data-act="drawer" aria-label="Chat">💬<span id="chatBadge"></span></button><span id="tbPause"></span><span id="hostBtn"></span></div>
       <div id="reqArea" class="reqarea"></div>
       <div class="tablearea" id="tablearea"><div class="felt" id="felt"><div class="rail"></div><div class="wood"></div><div class="cloth"></div></div><div id="seats"></div><div class="center" id="center"></div><div id="winArea"></div></div>
       <div class="mybar" id="mybar"></div></div>`;
@@ -1260,6 +1409,8 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     const winCards = new Set(); if (lr) lr.pots.forEach(p => (p.cards || []).forEach(c => winCards.add(c)));
     patch("tbBlinds", S.blinds ? `${fmt(S.blinds.sb)}/${fmt(S.blinds.bb)}${S.ante ? ` <small>ante ${fmt(S.ante)}</small>` : ""}` : "");
     patch("tbMeta", `${S.event && S.event.type === "turneu" ? `Turneu · jocul ${S.gameNo}/${S.event.totalGames}` : "Joc simplu"} · Nivelul ${S.level} · ${S.aliveCount} în joc${S.rebuyOpen ? " · reintrare deschisă" : ""}`);
+    patch("tbMoney", S.money && S.money.game && S.money.game.po ? `<button class="iconbtn money" data-act="moneyInfo" aria-label="Câștiguri">💰</button>` : "");
+    patch("tbPause", S.isHost && !S.awaitEnd ? `<button class="iconbtn pausebtn ${S.paused ? "on" : ""}" data-act="pause" aria-label="${S.paused ? "Continuă" : "Pauză"}">${S.paused ? "▶" : "⏸"}</button>` : "");
     patch("tbClock", clockText(0));
     patch("reqArea", window.PokerAdmin.alertsHtml(ctx(), true) + pendingHtml());
     patch("hostBtn", S.isHost ? `<button class="iconbtn hostmenu" data-act="hostmenu" aria-label="Comenzile gazdei">☰${S.adminReqs ? `<span class="badge">${S.adminReqs}</span>` : ""}</button>` : "");
@@ -1293,6 +1444,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     const middle = h ? (h.done ? 0 : h.pot - inFront) : 0;
     if (h && h.pot) c += `<div class="pot num">${middle > 0 ? potStacks(middle) : ""}<span>Pot ${fmt(h.pot)}</span></div>`;
     if (S.paused) c += `<div class="paused">${S.onBreak ? `PAUZĂ · reluăm în <span id="breakClock">${mmss(S.breakLeftMs)}</span>` : "PAUZĂ"}</div>`;
+    if (S.awaitEnd) c += `<div class="paused endwait">🏁 JOC TERMINAT</div>`;
     patch("center", c);
     // câștigătorul, scris mare peste masă
     let wb = "";
@@ -1322,7 +1474,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     let mb = `<div class="myrow"><div class="mycards">${me.cards && h ? me.cards.map((x, j) => card(x, "lg", winCards, `${h.id}-me-${j}`)).join("") : ""}</div>
       <div class="myinfo"><div class="h">${status}</div><div class="s num">${sub}</div></div>
       <div class="mybtns">${h && h.canExtra ? `<button class="iconbtn extra" data-act="extra">⏱ +${S.settings.timeBankSec} s</button>` : ""}<button class="iconbtn" data-act="emojiToggle" aria-label="Reacții">😀</button>
-      ${S.isHost ? `<button class="iconbtn" data-act="pause" aria-label="${S.paused ? "Continuă" : "Pauză"}">${S.paused ? "▶" : "❚❚"}</button>` : ""}</div></div>`;
+ </div></div>`;
     if (emojiOpen) mb += `<div class="emojirow">${S.emojis.map(e => `<button data-act="emoji" data-e="${e}">${e}</button>`).join("")}</div>`;
     if (a) {
       if (raiseOpen && a.canRaise) {
@@ -1338,6 +1490,9 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
         mb += `<div class="acts withmic"><button class="btn fold" data-act="fold">Fold</button><button class="btn call" data-act="${a.canCheck ? "check" : "call"}">${callLbl}</button>
           ${a.canRaise ? `<button class="btn raise" data-act="raiseOpen">${a.isBet ? "Bet" : "Raise"}</button>` : `<button class="btn" disabled>Raise</button>`}${micBtn()}</div>`;
       }
+    } else if (S.awaitEnd) {
+      mb += S.isHost ? `<div class="share sitrow"><button class="btn primary endbtn" data-act="endgame">🏁 Joc încheiat · confirmă rezultatul</button>${micBtn()}</div><p class="hint" style="text-align:center">${S.money && S.money.game && S.money.game.po ? "Rezultatul și banii se trec" : "Rezultatul se trece"} doar după ce apeși 🏁.</p>`
+        : `<div class="share sitrow"><span class="waitmsg" style="flex:1">Jocul s-a terminat. Gazda confirmă rezultatul…</span>${micBtn()}</div>`;
     } else {
       let extra = "";
       if (S.canShow) extra += `<button class="btn" data-act="show">Arată-mi cărțile</button>`;
@@ -1398,6 +1553,9 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
       if (a === "approve" || a === "deny") return await post("approve", { playerId: b.dataset.id, ok: a === "approve" });
       if (a === "extra") { b.disabled = true; return await post("extra"); }
       if (a === "pause") return await post("pause");
+      if (a === "endgame") { const g = S.money && S.money.game && S.money.game.po; if (!(await confirmBox("🏁 Joc încheiat", `Se confirmă clasamentul${g ? ` și banii (locul 1: ${fmt(g.w1)} lei, locul 2: ${fmt(g.w2)} lei)` : ""}. Jocul se închide.`, "🏁 Da, încheie jocul"))) return; await post("endgame"); return toast("Jocul s-a încheiat."); }
+      if (a === "moneyInfo") return moneyModal();
+      if (a === "muteP") { await post("mute", { playerId: b.dataset.id }); return toast("Microfonul a fost oprit."); }
       if (a === "emojiToggle") { emojiOpen = !emojiOpen; return updateTable(); }
       if (a === "emoji") { emojiOpen = false; updateTable(); return await post("emoji", { e: b.dataset.e }); }
       if (a === "show") return await post("act", { type: "show" });
@@ -1427,9 +1585,15 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     const p = S && S.players.find(x => x.id === id); if (!p) return;
     const m = document.createElement("div"); m.className = "modal";
     m.innerHTML = `<div class="modal-box">${p.avatarV ? `<img class="bigav" src="${avatarUrl(p)}" alt="">` : `<div class="bigav init" style="background:hsl(${hue(p.name)} 45% 32%)">${esc(initials(p.name))}</div>`}
-      <h3>${esc(p.name)}</h3><p class="hint">${p.out ? "Eliminat" : p.spectator ? "Nu joacă acum" : `Fise: ${fmt(p.chips)}`}${p.sitOut ? " · stă deoparte" : ""}</p><button class="btn wide">Închide</button></div>`;
-    m.onclick = () => m.remove();
+      <h3>${esc(p.name)}</h3><p class="hint">${p.out ? "Eliminat" : p.spectator ? "Nu joacă acum" : `Fise: ${fmt(p.chips)}`}${p.sitOut ? " · stă deoparte" : ""}${p.talking ? " · 🎤 vorbește" : ""}</p>
+      ${S.isHost && !p.me && !p.bot ? `<button class="btn red wide" data-mute>🔇 Oprește-i microfonul</button>` : ""}<button class="btn wide">Închide</button></div>`;
+    m.onclick = async e => { if (e.target.closest("[data-mute]")) { try { await post("mute", { playerId: p.id }); toast(`Microfonul lui ${p.name} a fost oprit.`); } catch (err) { toast(err.message); } } m.remove(); };
     document.body.appendChild(m);
+  }
+  function moneyModal() {
+    const m = document.createElement("div"); m.className = "modal";
+    m.innerHTML = `<div class="modal-box"><h3>📊 Câștiguri la jocul acesta</h3>${liveMoneyHtml() || `<p class="hint">Fără bani la jocul acesta.</p>`}<p class="hint">Taxa: ${S.money ? fmt(S.money.fee) : 0} lei de jucător. Fiecare rebuy mai pune o taxă în pot.</p><button class="btn wide">Închide</button></div>`;
+    m.onclick = () => m.remove(); document.body.appendChild(m);
   }
   // cereri de intrare în turneu (doar gazda le vede)
   let knownPending = new Set();
@@ -1502,6 +1666,8 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
       if (a === "sitBack") return await post("sit", { mode: "back" });
       if (a === "sitHand") return await post("sit", { mode: "hand" });
       if (a === "sitOut") return await post("sit", { mode: "out" });
+      if (a === "evRebuy") { store.set("poker:rebuy:" + S.code, b.dataset.v); return updateDrawer(true); }
+      if (a === "muteP") { await post("mute", { playerId: b.dataset.id }); return toast("Microfonul a fost oprit."); }
       if (await eventAction(a, b)) return;
       if (await practiceAction(a, b)) return;
       if (await inviteAction(a, b)) return;
@@ -1511,7 +1677,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
       if (a === "official") return openOfficial();
       if (a === "leave") { if (confirmed("leave", b)) await leave(); return; }
       if (a === "pause") return await post("pause");
-      if (a === "stop") { if (confirmed("stop", b)) { await post("stop"); toast("Jocul a fost încheiat."); } return; }
+      if (a === "stop") { if (confirmed("stop", b)) { await post("stop"); toast("Jocul a fost încheiat."); closeDrawer(); } return; }
       if (a === "restart") { if (confirmed("restart", b)) { await post("restart"); toast("Jocul a fost reînceput."); } return; }
       if (a === "addbot") return await post("bot");
       if (a === "removebots") return await post("removebots");
@@ -1578,20 +1744,20 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     } else if (drawerTab === "host") {
       html = `<div class="hostbox">
         <div class="share"><button class="btn" data-act="pause">${S.paused ? "▶ Continuă jocul" : "⏸ Pune pauză"}</button></div>
-        <div class="share"><button class="btn" data-act="stop" data-label="Încheie jocul acum">Încheie jocul acum</button><button class="btn red" data-act="restart" data-label="Reîncepe de la zero">Reîncepe de la zero</button></div>
-        <button class="btn" data-act="abort" data-label="Oprește și mergi la meniul inițial">Oprește și mergi la meniul inițial</button>
-        <p class="hint">„Încheie” face clasamentul după fise. „Reîncepe” anulează jocul și împarte din nou fisele tuturor. „Meniul inițial” oprește jocul fără rezultat: acolo alegi alt joc sau turneu și schimbi orice setare.</p>
+        <div class="share"><button class="btn primary" data-act="stop" data-label="🏁 Joc încheiat">🏁 Joc încheiat</button><button class="btn red" data-act="restart" data-label="Reîncepe de la zero">Reîncepe de la zero</button></div>
+        <button class="btn" data-act="abort" data-label="⏹ Oprește (fără rezultat, fără bani)">⏹ Oprește (fără rezultat, fără bani)</button>
+        <p class="hint">🏁 „Joc încheiat” face clasamentul după fise${S.tableRoom ? " și trece banii în conturi" : ""}. „Reîncepe” anulează jocul și împarte din nou fisele. „⏹ Oprește” închide jocul fără rezultat și fără bani.</p>
         ${invitePanelHtml()}
         ${(() => { const fx = S.mainRoom ? "turneu" : (S.simpleRoom || S.friendsRoom) ? "simplu" : null, t = fx || evType; return `<h3 class="sub">${t === "turneu" ? "Turneu nou" : "Joc nou"}</h3>
         <div class="chooser">
           ${fx ? "" : `<div class="seg2"><button class="${t === "simplu" ? "on" : ""}" data-act="evType" data-v="simplu">Joc simplu</button><button class="${t === "turneu" ? "on" : ""}" data-act="evType" data-v="turneu">Turneu</button></div>`}
-          ${t === "turneu" ? `<label class="f">Câte jocuri are turneul<input class="t num" type="number" id="evGames" min="1" max="50" value="${evGames}"></label><label class="switch"><input type="checkbox" id="evScoring" ${evScoring ? "checked" : ""}> Cu punctaj</label>` : ""}
+          ${t === "turneu" ? `<label class="f">Câte jocuri are turneul<input class="t num" type="number" id="evGames" min="1" max="50" value="${evGames}"></label><label class="switch"><input type="checkbox" id="evScoring" ${evScoring ? "checked" : ""}> Cu punctaj</label>` : (S.simpleRoom || S.friendsRoom ? rebuySeg() : "")}
           <button class="btn primary" data-act="newEventNow" data-label="Pornește acum">Pornește acum</button>
           <p class="hint">Jocul în curs se oprește fără rezultat și începe imediat ${t === "turneu" ? "un turneu nou" : "un joc nou"}.</p></div>`; })()}
-        ${S.mainRoom || S.simpleRoom ? "" : `<div class="share"><button class="btn small" data-act="addbot">+ Bot</button>${S.players.some(p => p.bot) ? `<button class="btn small" data-act="removebots">Scoate boții</button>` : ""}</div>`}
+        ${S.money && S.money.fee ? "" : `<div class="share"><button class="btn small" data-act="addbot">+ Bot</button>${S.players.some(p => p.bot) ? `<button class="btn small" data-act="removebots">Scoate boții</button>` : ""}</div>`}
         <div class="share"><button class="btn" data-act="home">🏠 Home</button></div>
         <h3 class="sub">Jucători</h3><div class="plist">${S.players.map(p => `<div class="pl col"><div class="pl-top"><span class="dot ${p.connected ? "on" : ""}"></span><span class="nm">${esc(p.name)}</span><span class="num muted">${p.out ? "eliminat" : fmt(p.chips)}</span></div>
-          <div class="share"><input class="t num mini2" type="number" inputmode="numeric" min="0" placeholder="fise noi" data-chips="${p.id}"><button class="btn small" data-act="setchips" data-id="${p.id}">Setează fisele</button>${p.me ? "" : `<button class="btn small" data-act="kick" data-id="${p.id}" data-label="Scoate">Scoate</button>`}</div></div>`).join("")}</div>
+          <div class="share"><input class="t num mini2" type="number" inputmode="numeric" min="0" placeholder="fise noi" data-chips="${p.id}"><button class="btn small" data-act="setchips" data-id="${p.id}">Setează fisele</button>${p.me || p.bot ? "" : `<button class="btn small" data-act="muteP" data-id="${p.id}">🔇${p.talking ? " 🎤" : ""}</button>`}${p.me ? "" : `<button class="btn small" data-act="kick" data-id="${p.id}" data-label="Scoate">Scoate</button>`}</div></div>`).join("")}</div>
         <h3 class="sub">Setările mesei</h3><div id="hostSettings">${settingsForm(true)}</div></div>`;
     }
     if (force || body._html !== html) {

@@ -36,15 +36,14 @@ function verify(token) {
   if (!m) return null;
   const mac = crypto.createHmac("sha256", SECRET).update(m[1]).digest("hex").slice(0, 20);
   if (!crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(m[2]))) return null;
-  try { const d = JSON.parse(fromB64u(m[1])); return d && d.c && d.n ? d : null; } catch (_) { return null; }
+  try { const d = JSON.parse(fromB64u(m[1])); if (d && d.c && d.n) { d.n0 = d.n; d.n = canon(d.n); return d; } return null; } catch (_) { return null; }
 }
 // ---------- notificări pe telefon ----------
 const VAPID = Push.vapidKeys(SECRET);
 const PUSH_SUBJECT = "mailto:poker-ky@example.com";
 const FRIENDS_CODE = "FRIENDS", SIMPLE_CODE = "SIMPLE";
-const GROUP_CODES = ["POKER8", SIMPLE_CODE]; // mesele grupului (aceiași jucători, același link)
 const TABLES = ["POKER8", SIMPLE_CODE, FRIENDS_CODE]; // o singură masă activă odată între acestea
-function roomLabel(room) { const c = room.code || room; return c === "POKER8" ? "POKER TOURNAMENT" : c === SIMPLE_CODE ? "POKER SIMPLE GAME" : c === FRIENDS_CODE ? "Poker Friends" : room.practice ? "Poker Training" : "Masa " + c; }
+function roomLabel(room) { const c = room.code || room; return c === "POKER8" ? "POKER TOURNAMENT" : c === SIMPLE_CODE ? "POKER SIMPLE GAME" : c === FRIENDS_CODE ? "POKER FRIENDS" : room.practice ? "Poker Training" : "Masa " + c; }
 const pushMsgs = new Map(); // endpoint -> ultimul mesaj
 const pushSubs = new Map(); // nume (litere mici) -> abonamentul de notificări al telefonului lui
 const avatars = new Map();  // nume (litere mici) -> poza de profil (aceeași la toate mesele)
@@ -82,53 +81,89 @@ const PRESET = {
   host: "CHINEZU",
   roster: ["ANDREI", "ANDU", "CHINEZU", "KOSTICA", "MARIUS B", "MARIUS PDM", "MIRCEA", "REMUS"],
 };
-// punctajul oficial al turneului live (doar gazda mesei permanente îl modifică)
+// punctajul oficial al turneului live (POKER LIVE: doar gazda îl modifică)
 const OFFICIAL = new OfficialStore(PRESET.roster, process.env.GITHUB_FILE || "punctaj-oficial.json");
-// datele aplicației: lista jucătorilor, blocații, Poker Friends și punctajul lor (tot pe GitHub, ramura „punctaj”)
+// datele aplicației: persoanele (acces pe mese, blocări), conturile meselor, punctajul Poker Friends (pe GitHub, ramura „punctaj”)
 const APPDATA = new OfficialStore({ roster: PRESET.roster.slice(), blocked: [], ver: {}, friends: { list: [], members: [], invited: [], fver: {} }, fscore: { players: [], games: [], finals: [] } }, "aplicatie.json");
 const today = () => { const d = new Date(Date.now() + 3 * 3600 * 1000); return d.toISOString().slice(0, 10); }; // ora României (aprox.)
 const UP = n => String(n || "").trim().replace(/\s+/g, " ").slice(0, 18).toUpperCase();
 const A = () => APPDATA.data;
+const TKEY = { POKER8: "tournament", SIMPLE: "simple", FRIENDS: "friends" };
+const DEF_COLOR = { POKER8: "verde", SIMPLE: "albastru", FRIENDS: "rosu" };
+const ACC_KEYS = ["live", "tournament", "simple", "friends"];
+// datele vechi (lista grupului + prietenii Poker Friends) devin „persoane”, fiecare cu accesul ei
+function migratePeople(d) {
+  const people = {}, dver = {};
+  const members = d.friends && d.friends.members || [];
+  (d.roster || PRESET.roster).forEach(n => { n = UP(n); people[n] = { kind: "member", access: { tournament: true, simple: true, friends: inList(members, n) }, blocked: false, tblock: {}, note: "", devices: [], ver: (d.ver || {})[n] || 0 }; });
+  (d.blocked || []).forEach(n => { n = UP(n); people[n] = { kind: "member", access: { tournament: true, simple: true, friends: inList(members, n) }, blocked: true, tblock: {}, note: "", devices: [], ver: (d.ver || {})[n] || 0 }; });
+  ((d.friends && d.friends.list) || []).forEach(f => { const n = UP(f.name); if (people[n]) return; people[n] = { kind: "guest", access: { friends: true }, blocked: f.status !== "ok", tblock: {}, note: "", devices: (f.devices || []).slice(), ver: f.ver || 0, at: f.at || Date.now() }; });
+  Object.entries(d.ver || {}).forEach(([n, v]) => { if (!people[UP(n)]) dver[UP(n)] = v; });
+  Object.entries((d.friends && d.friends.fver) || {}).forEach(([n, v]) => { if (!people[UP(n)]) dver[UP(n)] = Math.max(dver[UP(n)] || 0, v); });
+  d.people = people; d.dver = Object.assign(d.dver || {}, dver);
+}
 function fixAppData() {
   const d = APPDATA.data;
-  d.roster = Array.isArray(d.roster) && d.roster.length ? d.roster : PRESET.roster.slice();
-  if (!d.roster.includes(PRESET.host)) d.roster.push(PRESET.host);
-  d.blocked = d.blocked || []; d.ver = d.ver || {};
-  d.friends = d.friends || {}; d.friends.list = d.friends.list || []; d.friends.members = d.friends.members || []; d.friends.fver = d.friends.fver || {}; d.friends.invited = d.friends.invited || [];
+  if (!d.people || typeof d.people !== "object") migratePeople(d);
+  d.alias = d.alias || {}; d.dver = d.dver || {}; d.tset = d.tset || {}; d.ledger = d.ledger || {};
+  const h = d.people[PRESET.host] = d.people[PRESET.host] || { kind: "member", ver: 0 };
+  h.kind = "member"; h.blocked = false; h.access = { live: true, tournament: true, simple: true, friends: true }; h.tblock = {};
+  Object.values(d.people).forEach(p => { p.access = p.access || {}; p.tblock = p.tblock || {}; p.devices = p.devices || []; p.note = p.note || ""; p.ver = p.ver || 0; });
+  TABLES.forEach(c => { const L = d.ledger[c] = d.ledger[c] || {}; L.fee = Math.max(0, Math.round(Number(L.fee) || 0)); L.games = L.games || []; L.history = L.history || []; L.since = L.since || Date.now(); });
   d.fscore = d.fscore || { players: [], games: [], finals: [] };
-  d.roster.sort((a, b) => a.localeCompare(b, "ro"));
+}
+const inList = (list, n) => (list || []).some(x => String(x).toLowerCase() === String(n || "").toLowerCase());
+// numele actual al unei persoane (după redenumire, linkurile vechi duc la numele nou)
+function canon(n) { let x = UP(n), i = 0; const al = (APPDATA.data && APPDATA.data.alias) || {}; while (al[x] && i++ < 20) x = al[x]; return x; }
+const person = n => (A().people || {})[canon(n)] || null;
+const peopleNames = () => Object.keys(A().people).sort((a, b) => a.localeCompare(b, "ro"));
+const isGuestName = n => { const p = person(n); return !!(p && p.kind === "guest" && canon(n) !== PRESET.host); };
+const liveList = () => (OFFICIAL.data.players || []);
+// cine vede POKER LIVE: gazda, cei din lista POKER LIVE și cei cărora gazda le-a bifat accesul
+function liveAccess(n) {
+  n = canon(n); if (n === PRESET.host) return true;
+  const p = person(n); if (!p || p.blocked) return false;
+  if (p.access.live === true || p.access.live === false) return p.access.live;
+  return inList(liveList(), n);
+}
+// cine poate intra la o masă: bifa mesei, fără blocare generală și fără blocare la masa aceea
+function hasTable(n, code) {
+  n = canon(n); if (n === PRESET.host) return true;
+  const p = person(n); if (!p || p.blocked) return false;
+  return !!p.access[TKEY[code]] && !p.tblock[code];
 }
 fixAppData();
-OFFICIAL.load();
-APPDATA.load().then(() => { fixAppData(); syncPreset(); }).catch(() => {});
-function saveApp() { return APPDATA.save(APPDATA.data).catch(e => console.error("aplicatie.json", e.message)); }
-function saveOfficial() { broadcastAll("official", officialPayload()); return OFFICIAL.save(OFFICIAL.data).catch(e => console.error("punctaj", e.message)); }
-const inList = (list, n) => list.some(x => x.toLowerCase() === String(n || "").toLowerCase());
-const rosterHas = n => inList(A().roster, n);
-const isBlocked = n => inList(A().blocked, n);
-const curVer = n => A().ver[UP(n)] || 0;
-const friendOf = n => A().friends.list.find(f => f.name.toLowerCase() === String(n || "").toLowerCase());
-const memberOk = n => rosterHas(n) && !isBlocked(n);
-const fInvited = n => inList(A().friends.invited, n);
-const isMainHost = d => !!(d && d.h && d.n === PRESET.host && (d.c === PRESET.code || d.c === FRIENDS_CODE || d.c === SIMPLE_CODE));
-const friendGuest = d => !!(d && d.c === FRIENDS_CODE && !d.h && d.k !== "m");
-// verifică dacă un link mai e valabil (jucător blocat, șters sau scos de la Poker Friends)
+let appLoaded = false;
+Promise.all([OFFICIAL.load(), APPDATA.load()]).then(() => { fixAppData(); appLoaded = true; oneTimeFixes(); syncPreset(); }).catch(() => { appLoaded = true; });
+// corecturi cerute de gazdă, aplicate o singură dată (rămân notate în punctaj, ca să nu se repete)
+function oneTimeFixes() {
+  const od = OFFICIAL.data; od.fixes = od.fixes || [];
+  const id = "kostica-absent-2026-11";
+  if (od.fixes.includes(id)) return;
+  let n = 0;
+  Object.values(od.nights || {}).forEach(nt => {
+    if (!["2026-11-13", "2026-11-20"].includes(nt.date)) return;
+    const hasPts = Object.values(nt.pts || {}).some(g => g && Number.isFinite(g.KOSTICA));
+    if (hasPts || !inList(od.players, "KOSTICA")) return;
+    ["absent", "paid", "blk", "pen"].forEach(k => nt[k] = nt[k] || {});
+    delete nt.blk.KOSTICA; nt.absent.KOSTICA = true; nt.pen.KOSTICA = true; nt.paid.KOSTICA = "2026-12-04"; n++;
+  });
+  od.fixes.push(id);
+  if (n) console.log("Corectură KOSTICA: absent cu penalizare achitată în " + n + " seri.");
+  saveOfficial();
+}
+function saveApp() { if (!appLoaded && APPDATA.storage === "github") return Promise.resolve(); return APPDATA.save(APPDATA.data).catch(e => console.error("aplicatie.json", e.message)); }
+function saveOfficial() { broadcastOfficial(); return OFFICIAL.save(OFFICIAL.data).catch(e => console.error("punctaj", e.message)); }
+const isMainHost = d => !!(d && d.h && canon(d.n) === PRESET.host && (d.c === PRESET.code || d.c === FRIENDS_CODE || d.c === SIMPLE_CODE));
+const friendGuest = d => !!(d && !isMainHost(d) && isGuestName(d.n));
+// verifică dacă un link mai e valabil (persoană blocată, ștearsă sau link vechi)
 function linkProblem(d) {
   if (!d) return "Linkul nu este valid.";
   if (isMainHost(d)) return null;
-  if (GROUP_CODES.includes(d.c)) {
-    if (isBlocked(d.n)) return "Accesul tău a fost oprit de gazdă.";
-    if (!rosterHas(d.n) || (d.v || 0) !== curVer(d.n)) return "Linkul acesta nu mai este valabil. Cere gazdei un link nou.";
-    return null;
-  }
-  if (d.c === FRIENDS_CODE) {
-    if (d.k === "m") return memberOk(d.n) && !isBlocked(d.n) && (d.v || 0) === curVer(d.n) ? null : "Nu mai ai acces la Poker Friends. Gazda te poate adăuga din nou.";
-    const f = friendOf(d.n);
-    if (!f || (d.v || 0) !== (f.ver || 0)) return "Linkul acesta nu mai este valabil.";
-    if (f.status !== "ok") return "Accesul tău a fost oprit de gazdă.";
-    return null;
-  }
-  if (/^M[A-Z0-9]{5}$/.test(d.c)) { const f = friendOf(d.n); if (isBlocked(d.n) || (f && f.status !== "ok")) return "Accesul tău a fost oprit de gazdă."; }
+  const p = person(d.n);
+  if (/^M[A-Z0-9]{5}$/.test(d.c)) return p && p.blocked ? "Accesul tău a fost oprit de gazdă." : null;
+  if (!p || (d.v || 0) !== (p.ver || 0)) return "Linkul acesta nu mai este valabil. Cere gazdei un link nou.";
+  if (p.blocked) return "Accesul tău a fost oprit de gazdă.";
   return null;
 }
 // ---------- cereri: telefon nou (Poker Friends) și acces pierdut (POKER TOURNAMENT) ----------
@@ -140,16 +175,17 @@ function cleanReqs() {
   for (const [k, v] of devReqs) if (now - v.at > 3 * 3600 * 1000) devReqs.delete(k);
   for (const [k, v] of accReqs) if (now - v.at > 3 * 3600 * 1000) accReqs.delete(k);
 }
-function deviceOk(d, dev) { const f = friendOf(d.n); return !!(f && dev && (f.devices || []).includes(dev)); }
+function deviceOk(d, dev) { const p = person(d.n); return !!(p && dev && (p.devices || []).includes(dev)); }
 function askDevice(d, dev) {
   cleanReqs();
   dev = String(dev || "").slice(0, 40);
   if (!/^[a-z0-9]{8,40}$/.test(dev)) return;
-  for (const v of devReqs.values()) if (v.name === d.n && v.dev === dev) return;
+  const n = canon(d.n);
+  for (const v of devReqs.values()) if (v.name === n && v.dev === dev) return;
   if (devReqs.size > 40) devReqs.delete(devReqs.keys().next().value);
-  const f = friendOf(d.n);
-  devReqs.set(rid(), { name: d.n, dev, at: Date.now(), first: !(f && f.devices && f.devices.length) });
-  notifyHost("📱 Cerere Poker Friends", `${d.n} vrea să intre de pe ${f && f.devices && f.devices.length ? "un telefon nou" : "telefonul lui"}. Deschide aplicația ca să accepți.`);
+  const p = person(n);
+  devReqs.set(rid(), { name: n, dev, at: Date.now(), first: !(p && p.devices && p.devices.length) });
+  notifyHost("📱 Cerere telefon", `${n} vrea să intre de pe ${p && p.devices && p.devices.length ? "un telefon nou" : "telefonul lui"}. Deschide aplicația ca să accepți.`);
 }
 function notifyHost(title, body) {
   pushTo(PRESET.host, { title, body, tag: "admin", url: "/" });
@@ -175,13 +211,40 @@ function kickEverywhere(name, msg) {
   for (const [code, room] of rooms) if (room.players.some(p => low(p.name) === low(name)) || streams.has(code)) kickName(code, name, msg);
   for (const h of [...hubs]) if (low(h.name) === low(name) && !h.admin) { try { h.res.write("event: blocked\ndata: " + JSON.stringify({ msg }) + "\n\n"); h.res.end(); } catch (_) {} hubs.delete(h); }
 }
-// lista POKER TOURNAMENT pusă la masă (după ce s-au încărcat datele de pe GitHub)
-function syncPreset() {
-  [ensurePreset(), ensureSimple()].forEach(room => {
-    room.players.filter(p => !p.bot && !rosterHas(p.name)).forEach(p => room.removePlayer(p.token, Date.now()));
-    broadcast(room);
+// mesele POKER TOURNAMENT, POKER SIMPLE GAME și POKER FRIENDS: la fiecare stau cei care au bifa mesei
+function syncPreset() { TABLES.forEach(c => { const r = ensureTable(c); broadcast(r); }); }
+function tableToken(code, name) {
+  const n = canon(name);
+  if (n === PRESET.host) return sign(code, n, true);
+  const p = person(n), v = p ? p.ver || 0 : 0;
+  if (code === FRIENDS_CODE) return p && p.kind === "guest" ? sign(FRIENDS_CODE, n, false, { v }) : sign(FRIENDS_CODE, n, false, { k: "m", v });
+  return sign(code, n, false, { v });
+}
+function syncRoom(room) {
+  const code = room.code, now = Date.now();
+  room.players.filter(p => !p.bot && !hasTable(p.name, code)).forEach(p => { room.removePlayer(p.token, now); });
+  peopleNames().forEach(n => {
+    if (!hasTable(n, code)) return;
+    const t = tableToken(code, n);
+    if (!room.byToken(t) && !room.findByName(n) && room.players.length < room.settings.maxPlayers) { const p = room.addPlayer(n, t, true, true); p.seen = false; }
   });
 }
+function ensureTable(code) {
+  let room = rooms.get(code);
+  if (!room) {
+    const st = Object.assign({ tableColor: DEF_COLOR[code] }, code === PRESET.code ? {} : { rebuyUntilLevel: 6, rebuyMax: 5 }, A().tset[code] || {});
+    room = wireRoom(new Room(code, null, st));
+    room.manualEnd = true; // jocul se încheie doar când gazda apasă „🏁 Joc încheiat”
+    if (code === FRIENDS_CODE) { room.friends = true; room.tournamentRules = true; }
+    rooms.set(code, room);
+  }
+  syncRoom(room);
+  const ht = sign(code, PRESET.host, true);
+  if (room.hostToken !== ht && room.byToken(ht)) room.hostToken = ht;
+  if (!room.hostToken) room.hostToken = ht;
+  return room;
+}
+function syncTables() { TABLES.forEach(c => { const r = rooms.get(c); if (r) { syncRoom(r); broadcast(r); } }); scheduleHubs(); }
 // legătura dintre punctajul oficial și lista de jucători
 function officialMeta(name) { const d = OFFICIAL.data; d.meta = d.meta || {}; return d.meta[UP(name)] = d.meta[UP(name)] || {}; }
 function lastGamesOf(room) {
@@ -191,41 +254,18 @@ function lastGamesOf(room) {
   return out.slice(-10).reverse();
 }
 function officialPayload() { const p = OFFICIAL.payload(); p.lastGames = lastGamesOf(rooms.get(PRESET.code)); return p; }
-function isOfficialAdmin(token) { const d = verify(token); return !!(d && d.h && d.c === PRESET.code); }
+function broadcastOfficial() {
+  const msg = "event: official\ndata: " + JSON.stringify(officialPayload()) + "\n\n";
+  for (const set of streams.values()) for (const s of set) { const d = verify(s.token); if (d && liveAccess(d.n)) { try { s.res.write(msg); } catch (_) {} } }
+  for (const h of hubs) if (liveAccess(h.name)) { try { h.res.write(msg); } catch (_) {} }
+}
 function broadcastAll(event, data) {
   const msg = "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n";
   for (const set of streams.values()) for (const s of set) { try { s.res.write(msg); } catch (_) {} }
 }
-function ensureGroupRoom(code, settings) {
-  let room = rooms.get(code);
-  if (!room) { room = wireRoom(new Room(code, null, settings)); rooms.set(code, room); }
-  A().roster.forEach(n => {
-    if (isBlocked(n)) return;
-    const t = sign(code, n, n === PRESET.host, { v: curVer(n) });
-    if (!room.byToken(t) && !room.findByName(n) && room.players.length < room.settings.maxPlayers) { const p = room.addPlayer(n, t, true, true); p.seen = false; }
-  });
-  if (!room.hostToken) room.hostToken = sign(code, PRESET.host, true);
-  return room;
-}
-function ensurePreset() { return ensureGroupRoom(PRESET.code); }
-function ensureSimple() { return ensureGroupRoom(SIMPLE_CODE, { rebuyUntilLevel: 6, rebuyMax: 5 }); }
-
-// Poker Friends: masa amicală a gazdei, cu invitați aprobați de ea
-function ensureFriends() {
-  let room = rooms.get(FRIENDS_CODE);
-  if (!room) {
-    room = wireRoom(new Room(FRIENDS_CODE, null)); room.friends = true; room.tournamentRules = true; rooms.set(FRIENDS_CODE, room); // aceleași reguli ca la turneu: fără reintrare
-    const t = sign(FRIENDS_CODE, PRESET.host, true);
-    room.addPlayer(PRESET.host, t, true, true); room.hostToken = t;
-  }
-  return room;
-}
-function friendsLink(name) {
-  if (name === PRESET.host) return sign(FRIENDS_CODE, name, true);
-  const f = friendOf(name);
-  if (f) return sign(FRIENDS_CODE, f.name, false, { v: f.ver || 0 });
-  return sign(FRIENDS_CODE, UP(name), false, { k: "m", v: curVer(name) });
-}
+function ensurePreset() { return ensureTable(PRESET.code); }
+function ensureSimple() { return ensureTable(SIMPLE_CODE); }
+function ensureFriends() { return ensureTable(FRIENDS_CODE); }
 
 // „Poker Training”: masă privată de antrenament cu boți, una pentru fiecare jucător (setări fixe)
 function practiceCode(name) {
@@ -253,17 +293,20 @@ function fromSigned(token, code) {
   const d = verify(token);
   if (!d || (code && d.c !== code)) return null;
   if (linkProblem(d)) return null;
+  if (TABLES.includes(d.c) && !hasTable(d.n, d.c)) return null;
   let room = rooms.get(d.c);
-  if (!room && d.c === PRESET.code) room = ensurePreset();
-  if (!room && d.c === FRIENDS_CODE) room = ensureFriends();
-  if (!room && d.c === SIMPLE_CODE) room = ensureSimple();
+  if (!room && TABLES.includes(d.c)) room = ensureTable(d.c);
   if (!room && /^M[A-Z0-9]{5}$/.test(d.c) && d.h) return ensurePractice(d.c, d.n);
   if (!room) { room = wireRoom(new Room(d.c, null)); rooms.set(d.c, room); room.addLog("Masa a fost refăcută."); }
   let p = room.byToken(token);
   if (!p) {
     const same = room.findByName(d.n);
     if (same && same.token !== token) { same.token = token; p = same; }
-    else p = room.addPlayer(d.n, token, true, true);
+    else {
+      // masa e plină de locuri rezervate: eliberăm locul cuiva care nu a intrat deloc
+      if (room.players.length >= room.settings.maxPlayers) { const idle = room.players.find(x => !x.bot && !x.seen && x.conns === 0 && x.token !== room.hostToken && (!room.gameRunning() || x.spectator)); if (idle) room.dropPlayer(idle); }
+      p = room.addPlayer(d.n, token, true, true);
+    }
   }
   if (d.h) room.hostToken = token;
   return { room, p };
@@ -290,15 +333,49 @@ function readBody(req) {
   });
 }
 
-// informații în plus pentru fiecare telefon: cine e organizatorul, ce mese vede
 // linkul personal (cel de pe WhatsApp) al unei persoane: deschide ecranul principal POKER KY
 function idLink(name) {
-  const f = friendOf(name);
-  if (f) return "/masa/" + FRIENDS_CODE + "/" + sign(FRIENDS_CODE, f.name, false, { v: f.ver || 0 });
-  return "/masa/" + PRESET.code + "/" + sign(PRESET.code, name, name === PRESET.host, { v: curVer(name) });
+  const n = canon(name), p = person(n);
+  if (p && p.kind === "guest" && n !== PRESET.host) return "/masa/" + FRIENDS_CODE + "/" + sign(FRIENDS_CODE, n, false, { v: p.ver || 0 });
+  return "/masa/" + PRESET.code + "/" + sign(PRESET.code, n, n === PRESET.host, { v: p ? p.ver || 0 : 0 });
 }
 const runningTable = () => TABLES.find(c => { const r = rooms.get(c); return r && r.gameRunning(); }) || null;
-// informații în plus pentru fiecare telefon: cine e organizatorul, cine e online, ce invitații sunt
+// ---------- 💰 Taxa Participare și conturile meselor ----------
+const RATIO = { 5: 3 / 5, 6: 4 / 6, 7: 4.5 / 7, 8: 5 / 8, 9: 5.5 / 9, 10: 6 / 10 };
+let ledgerVer = 1;
+const ledger = code => A().ledger[code];
+function payout(fee, n, rebuys) {
+  if (!(fee > 0) || n < 5) return null;
+  const pot = fee * (n + (rebuys || 0)), w1 = Math.round(pot * RATIO[Math.min(10, n)]);
+  return { pot, w1, w2: pot - w1 };
+}
+function moneyView(room) {
+  if (!TABLES.includes(room.code)) return null;
+  const L = ledger(room.code), out = { fee: L.fee, ledgerV: ledgerVer };
+  if (room.started && !room.finished && room.entrants) {
+    const n = Object.keys(room.entrants).length, rebuys = Object.values(room.entrants).reduce((a, b) => a + b, 0);
+    out.game = { n, rebuys, po: room.hadBots ? null : payout(L.fee, n, rebuys), why: !L.fee ? "fără taxă" : room.hadBots ? "cu boți: fără bani" : n < 5 ? "sub 5 jucători: fără taxă" : "" };
+  } else out.preview = [5, 6, 7, 8, 9, 10].map(n => Object.assign({ n }, payout(L.fee, n, 0) || {}));
+  return out;
+}
+// după „🏁 Joc încheiat”: taxa fiecăruia și câștigul locurilor 1 și 2 intră în conturi
+function settle(room) {
+  if (!TABLES.includes(room.code) || !room.finished || room._settled === room.history.length) return null;
+  room._settled = room.history.length;
+  const L = ledger(room.code), ent = room.entrants || {}, names = Object.keys(ent);
+  const rebuys = Object.values(ent).reduce((a, b) => a + b, 0);
+  const po = room.hadBots ? null : payout(L.fee, names.length, rebuys);
+  if (!po) return null;
+  const st = (room.standings || []).filter(x => x.name in ent);
+  const p1 = st.find(x => x.place === 1) || st[0], p2 = st.filter(x => x !== p1).sort((a, b) => a.place - b.place)[0];
+  const paid = {}; names.forEach(n => paid[n] = L.fee * (1 + ent[n]));
+  const g = { at: Date.now(), fee: L.fee, n: names.length, rebuys, pot: po.pot, paid, w1: p1 ? { name: p1.name, amt: po.w1 } : null, w2: p2 ? { name: p2.name, amt: po.w2 } : null, label: room.event ? (room.event.type === "turneu" ? `${room.event.name} · jocul ${room.gameNo}` : room.event.name) : "Joc" };
+  L.games.push(g); if (L.games.length > 2000) L.games.shift();
+  ledgerVer++; saveApp();
+  room.addLog(`💰 Taxa: ${po.pot} lei în pot. ${g.w1 ? `${g.w1.name} câștigă ${g.w1.amt} lei` : ""}${g.w2 ? `, ${g.w2.name} câștigă ${g.w2.amt} lei` : ""}.`);
+  return g;
+}
+// informații în plus pentru fiecare telefon: cine e organizatorul, cine e online, banii, lista pentru gazdă
 function decorate(vw, token, room) {
   vw.appVersion = APP_VERSION;
   const d = verify(token);
@@ -306,34 +383,32 @@ function decorate(vw, token, room) {
   vw.friendsRoom = room.code === FRIENDS_CODE;
   vw.mainRoom = room.code === PRESET.code;
   vw.simpleRoom = room.code === SIMPLE_CODE;
+  vw.tableRoom = TABLES.includes(room.code);
   vw.roomLabel = roomLabel(room);
   vw.guest = friendGuest(d);
   vw.online = onlineList();
+  vw.money = moneyView(room);
   const run = runningTable();
   vw.otherRunning = run && run !== room.code && TABLES.includes(room.code) ? roomLabel(run) : null;
   if (vw.admin) {
     cleanReqs(); vw.adminReqs = devReqs.size + [...accReqs.values()].filter(x => x.status === "pending").length;
-    vw.links = {}; A().roster.forEach(n => { vw.links[low(n)] = idLink(n); });
-    if (room.code === FRIENDS_CODE) {
-      vw.people = A().roster.filter(n => n !== PRESET.host && !isBlocked(n)).map(n => ({ name: n, kind: "member", link: idLink(n), invited: fInvited(n) }))
-        .concat(A().friends.list.filter(f => f.status === "ok").map(f => ({ name: f.name, kind: "guest", link: idLink(f.name), invited: fInvited(f.name), phones: (f.devices || []).length })));
-    }
+    if (vw.tableRoom) vw.people = peopleNames().filter(n => n !== PRESET.host && !person(n).blocked).map(n => { const p = person(n); return { name: n, guest: p.kind === "guest", link: idLink(n), access: !!p.access[TKEY[room.code]], tblock: !!p.tblock[room.code], phones: p.devices.length }; });
   }
   return vw;
 }
 // ---------- ecranul principal (Home) ----------
 const hubs = new Set(); // {res, name, admin, guest, token}
 function hubState(h) {
-  const st = { name: h.name, admin: h.admin, guest: h.guest, appVersion: APP_VERSION, running: null, invites: [], friendsInvited: false, adminReqs: 0 };
+  const n = canon(h.name);
+  const st = { name: n, admin: h.admin, guest: isGuestName(n), appVersion: APP_VERSION, running: null, invites: [], adminReqs: 0, access: {} };
+  st.access.live = liveAccess(n); TABLES.forEach(c => st.access[TKEY[c]] = hasTable(n, c));
   const run = runningTable();
-  if (run) st.running = { code: run, label: roomLabel(run), canEnter: run === FRIENDS_CODE ? (h.admin || fInvited(h.name)) : !h.guest };
-  if (!h.guest) GROUP_CODES.forEach(c => {
-    const room = rooms.get(c); if (!room || !room.inviteActive()) return;
-    const p = room.findByName(h.name);
+  if (run) st.running = { code: run, label: roomLabel(run), canEnter: hasTable(n, run) };
+  TABLES.forEach(c => {
+    const room = rooms.get(c); if (!room || !room.inviteActive() || !hasTable(n, c)) return;
+    const p = room.findByName(n);
     if (p && room.invitedPending(p.token)) st.invites.push({ code: c, label: roomLabel(c), by: room.invite.by, at: room.invite.at });
   });
-  st.friendsInvited = h.admin || fInvited(h.name);
-  if (!h.admin && fInvited(h.name)) st.invites.push({ code: FRIENDS_CODE, label: "Poker Friends", by: PRESET.host, friends: true });
   if (h.admin) { cleanReqs(); st.adminReqs = devReqs.size + [...accReqs.values()].filter(x => x.status === "pending").length; }
   return st;
 }
@@ -342,7 +417,7 @@ function broadcastHubs() {
   for (const h of hubs) { try { h.res.write("data: " + JSON.stringify(hubState(h)) + "\n\n"); } catch (_) {} }
 }
 function scheduleHubs() { if (hubTimer) return; hubTimer = setTimeout(() => { hubTimer = null; broadcastHubs(); }, 500); }
-// verifică un link: blocat, telefon neaprobat, invitație lipsă la Poker Friends
+// verifică un link: blocat, telefon neaprobat, fără acces la masă
 function accessProblem(d, dev, code) {
   if (!d) return null;
   const prob = linkProblem(d); if (prob) return { status: 403, body: { error: prob, blocked: true } };
@@ -350,7 +425,7 @@ function accessProblem(d, dev, code) {
     if (devDenied(d, dev)) return { status: 403, body: { error: "Gazda nu a aprobat intrarea de pe acest telefon.", blocked: true } };
     askDevice(d, dev); return { status: 403, body: { error: "Așteaptă aprobarea gazdei.", needApproval: true } };
   }
-  if ((code || d.c) === FRIENDS_CODE && d.c === FRIENDS_CODE && !isMainHost(d) && !fInvited(d.n)) return { status: 403, body: { error: "Masa Poker Friends se deschide doar cu invitația gazdei.", notInvited: true } };
+  if (TABLES.includes(code) && !hasTable(d.n, code)) return { status: 403, body: { error: `Nu ai acces la ${roomLabel(code)}.`, notInvited: true } };
   return null;
 }
 function broadcast(room) {
@@ -392,34 +467,48 @@ async function api(req, res, url) {
   if (req.method === "GET" && route === "defaults") return json(res, 200, DEFAULT_SETTINGS);
 
   if (req.method === "GET" && route === "official") {
+    const d = verify(url.searchParams.get("token"));
+    const ap = d ? accessProblem(d, url.searchParams.get("dev"), "LIVE") : null;
+    if (ap) return json(res, ap.status, ap.body);
+    if (!d || !liveAccess(d.n)) return json(res, 403, { error: "POKER LIVE se vede doar de jucătorii din lista lui. Cere gazdei acces." });
     const p = officialPayload();
-    p.canEdit = isOfficialAdmin(url.searchParams.get("token"));
+    p.canEdit = isMainHost(d); p.me = canon(d.n);
     return json(res, 200, p);
   }
   if (req.method === "POST" && route === "official") {
     let body; try { body = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
-    if (!isOfficialAdmin(body.token)) return json(res, 403, { error: "Doar organizatorul poate modifica Punctajul Oficial Live." });
+    if (!isMainHost(verify(body.token))) return json(res, 403, { error: "Doar organizatorul poate modifica POKER LIVE." });
     const d = body.data;
-    if (!d || typeof d !== "object" || !Array.isArray(d.players) || typeof d.nights !== "object" || JSON.stringify(d).length > 250000) return json(res, 400, { error: "Date invalide." });
+    if (!d || typeof d !== "object" || typeof d.nights !== "object" || JSON.stringify(d).length > 400000) return json(res, 400, { error: "Date invalide." });
     try {
-      const r = await OFFICIAL.save({ players: OFFICIAL.data.players, nights: d.nights, meta: OFFICIAL.data.meta || {} });
-      broadcastAll("official", officialPayload());
+      const data = Object.assign({}, OFFICIAL.data, { nights: d.nights });
+      // deblocare: perioada de blocare se închide azi (serile lipsă au primit deja varianta aleasă)
+      if (body.unblock) { const m = officialMeta(body.unblock); delete m.blocked; (m.off || []).forEach(iv => { if (!iv[1]) iv[1] = today(); }); }
+      const r = await OFFICIAL.save(data);
+      broadcastOfficial();
       return json(res, 200, r);
     } catch (e) {
-      broadcastAll("official", officialPayload());
+      broadcastOfficial();
       return json(res, 502, { error: e.message });
     }
   }
-  if (req.method === "GET" && route === "roster") return json(res, 200, { names: A().roster.filter(n => n !== PRESET.host) });
+  if (req.method === "GET" && route === "roster") return json(res, 200, { names: peopleNames().filter(n => n !== PRESET.host && person(n).kind === "member" && !person(n).blocked) });
   if (req.method === "GET" && route === "accessStatus") {
     const r = accReqs.get(String(url.searchParams.get("id") || ""));
     if (!r) return json(res, 200, { status: "expired" });
-    return json(res, 200, { status: r.status, url: r.status === "ok" ? "/masa/" + PRESET.code + "/" + sign(PRESET.code, r.name, false, { v: curVer(r.name) }) : null });
+    return json(res, 200, { status: r.status, url: r.status === "ok" ? idLink(r.name) : null });
   }
   if (req.method === "GET" && route === "fscore") {
-    // toți jucătorii grupului + prietenii activi apar automat în punctajul Poker Friends
-    const people = A().roster.filter(n => !isBlocked(n)).concat(A().friends.list.filter(f => f.status === "ok").map(f => f.name)).sort((a, b) => a.localeCompare(b, "ro"));
+    const people = peopleNames().filter(n => hasTable(n, FRIENDS_CODE));
     return json(res, 200, Object.assign({}, A().fscore, { people }));
+  }
+  // conturile unei mese (Taxa Participare): doar cine are acces la masă
+  if (req.method === "GET" && route === "ledger") {
+    const code = String(url.searchParams.get("code") || "").toUpperCase(), d = verify(url.searchParams.get("token"));
+    if (!TABLES.includes(code) || !d) return json(res, 403, { error: "Fără acces." });
+    const ap = accessProblem(d, url.searchParams.get("dev"), code); if (ap) return json(res, ap.status, ap.body);
+    const L = ledger(code);
+    return json(res, 200, { code, label: roomLabel(code), fee: L.fee, since: L.since, games: L.games, history: L.history, me: canon(d.n), canEdit: isMainHost(d), v: ledgerVer });
   }
   if (req.method === "GET" && route === "ice") return json(res, 200, { iceServers: ICE_SERVERS });
   if (req.method === "GET" && route === "vapid") return json(res, 200, { key: VAPID.publicB64 });
@@ -486,7 +575,8 @@ async function api(req, res, url) {
     // ---------- cereri fără masă: acces pierdut ----------
     if (route === "accessReq") {
       const name = UP(body.name);
-      if (!rosterHas(name) || name === PRESET.host) throw new Error("Alege numele tău din listă.");
+      const pp = person(name);
+      if (!pp || pp.kind !== "member" || pp.blocked || name === PRESET.host) throw new Error("Alege numele tău din listă.");
       cleanReqs();
       for (const [k, v] of accReqs) if (v.name === name && v.status === "pending") return json(res, 200, { id: k });
       if (accReqs.size > 40) accReqs.delete(accReqs.keys().next().value);
@@ -554,7 +644,7 @@ async function api(req, res, url) {
     if (TABLES.includes(room.code) && run && run !== room.code && (route === "start" || route === "restart" || (route === "event" && body.startNow)))
       throw new Error(`La ${roomLabel(run)} se joacă acum. Oprește întâi jocul de acolo.`);
     if (TABLES.includes(room.code) && ["addplayer", "rename"].includes(route)) throw new Error("Jucătorii se adaugă din 👑 Meniul gazdei.");
-    if (GROUP_CODES.includes(room.code) && route === "bot") throw new Error("Boții sunt doar la Poker Training și Poker Friends.");
+    if (TABLES.includes(room.code) && route === "bot" && ledger(room.code).fee > 0) throw new Error("Boții se pot adăuga doar când Taxa Participare este 0.");
     if (room.practice && ["restore", "settings", "event", "addplayer", "approve", "makehost", "rename", "setchips", "shuffle"].includes(route)) {
       if (route === "restore") return json(res, 200, { ok: true });
       throw new Error("La masa de antrenament setările sunt fixe: poți doar să joci și să adaugi boți.");
@@ -562,13 +652,12 @@ async function api(req, res, url) {
     switch (route) {
       case "friendsEnter": {
         const d = verify(p.token);
-        if (!d || !(isMainHost(d) || (d.c === PRESET.code && memberOk(d.n)))) throw new Error("Nu ai acces la Poker Friends.");
+        if (!d || !hasTable(d.n, FRIENDS_CODE)) throw new Error("Nu ai acces la POKER FRIENDS.");
         ensureFriends();
-        return json(res, 200, { url: "/masa/" + FRIENDS_CODE + "/" + friendsLink(d.n) });
+        return json(res, 200, { url: "/masa/" + FRIENDS_CODE + "/" + tableToken(FRIENDS_CODE, d.n) });
       }
       case "practice": {
         const d = verify(p.token);
-        if (friendGuest(d)) throw new Error("Poker Training este doar pentru jucătorii grupului.");
         const name = d ? d.n : p.name;
         const code = practiceCode(name);
         const r = ensurePractice(code, name);
@@ -586,12 +675,12 @@ async function api(req, res, url) {
       }
       case "invite": {
         needHost();
-        if (room.practice || room.code === FRIENDS_CODE) throw new Error("La această masă nu se trimit invitații de acest fel.");
+        if (room.practice || !TABLES.includes(room.code)) throw new Error("La această masă nu se trimit invitații de acest fel.");
         if (body.cancel) { room.cancelInvite(); break; }
         let only = null;
         if (body.name) { const t = room.findByName(body.name); if (!t) throw new Error("Jucătorul nu este la această masă."); only = [t.token]; }
         const list = room.sendInvite(p.name, now, only);
-        list.forEach(x => pushTo(x.name, { title: `🏆 Invitație la ${roomLabel(room)}!`, body: `${p.name} te invită la joc. Atinge aici și apasă „Particip”.`, tag: "invite-" + room.code, url: "/" }));
+        list.forEach(x => pushTo(x.name, { title: `🃏 Hai la joc! ${roomLabel(room)}`, body: `${p.name} te invită la joc. Atinge aici și apasă „Particip”.`, tag: "invite-" + room.code, url: "/" }));
         break;
       }
       case "inviteReply": {
@@ -611,10 +700,50 @@ async function api(req, res, url) {
         if (room.practice) throw new Error("La masa de antrenament setările sunt fixe.");
         const { sanitizeSettings } = require("./engine");
         room.settings = sanitizeSettings(body.settings, room.settings);
+        if (TABLES.includes(room.code)) { A().tset[room.code] = room.settings; saveApp(); }
         room.addLog("Gazda a schimbat setările mesei" + (room.started && !room.finished ? " (se aplică de la mâna sau nivelul următor)." : "."));
         break;
       }
       case "start": needHost(); if (room.started && !room.finished) throw new Error("Jocul a început deja."); room.start(now); break;
+      // 🏁 Joc încheiat: rezultatul se confirmă și banii intră în conturi
+      case "stop": case "endgame": {
+        needHost();
+        if (!room.started || room.finished) throw new Error("Nu se joacă acum.");
+        if (TABLES.includes(room.code)) { room.confirmEnd(now); settle(room); }
+        else room.stopGame(now);
+        break;
+      }
+      case "fee": {
+        needHost();
+        if (!TABLES.includes(room.code)) throw new Error("Taxa există doar la mesele grupului.");
+        if (room.gameRunning()) throw new Error("Taxa nu se poate schimba în timpul jocului.");
+        const fee = Math.round(Number(body.fee));
+        if (!Number.isFinite(fee) || fee < 0 || fee > 100000) throw new Error("Scrie o sumă validă (0 = fără taxă).");
+        if (fee > 0 && room.players.some(x => x.bot)) throw new Error("Scoate întâi boții: la jocul cu taxă nu se joacă cu boți.");
+        ledger(room.code).fee = fee; ledgerVer++; saveApp();
+        room.addLog(fee ? `Gazda a pus Taxa Participare: ${fee} lei de jucător, la fiecare joc.` : "Gazda a scos Taxa Participare (0 lei).");
+        break;
+      }
+      case "ledgerReset": {
+        needHost();
+        if (!TABLES.includes(room.code)) throw new Error("Doar la mesele grupului.");
+        if (room.gameRunning()) throw new Error("Resetul se face după ce se termină jocul.");
+        const L = ledger(room.code);
+        L.history.push({ from: L.since, to: now, games: L.games }); while (L.history.length > 20) L.history.shift();
+        L.games = []; L.since = now; ledgerVer++; saveApp();
+        room.addLog("Gazda a resetat conturile mesei (istoricul a fost păstrat).");
+        break;
+      }
+      // gazda oprește microfonul unui jucător
+      case "mute": {
+        needHost();
+        const target = room.players.find(x => x.id === body.playerId);
+        if (!target) throw new Error("Jucătorul nu mai este la masă.");
+        target.talking = false;
+        sendTo(room, target.token, "mute", { by: p.name });
+        room.addLog(`Gazda a oprit microfonul lui ${target.name}.`);
+        break;
+      }
       case "restart": needHost(); room.restart(now); break;
       case "bot": needHost(); if (room.players.length >= room.settings.maxPlayers || (room.practice && room.players.filter(x => x.bot).length >= 7)) throw new Error(room.practice ? "Poți avea cel mult 7 boți." : "Masa este plină."); room.addBot(); break;
       case "removebots": needHost(); room.removeBots(now); break;
@@ -623,7 +752,8 @@ async function api(req, res, url) {
       case "event": {
         needHost();
         const fixed = room.code === PRESET.code ? "turneu" : room.code === SIMPLE_CODE || room.code === FRIENDS_CODE ? "simplu" : null;
-        room.newEvent(fixed || body.type, fixed === "simplu" ? false : body.scoring, body.totalGames, now);
+        const ev = room.newEvent(fixed || body.type, fixed === "simplu" ? false : body.scoring, body.totalGames, now);
+        if (room.code === SIMPLE_CODE || room.code === FRIENDS_CODE) ev.rebuy = !!body.rebuy; // la Simple și Friends gazda alege: cu rebuy sau fără
         if (body.startNow) room.start(now);
         break;
       }
@@ -671,7 +801,6 @@ async function api(req, res, url) {
         if (body.settings && body.v === require("./engine").SETTINGS_VERSION && !(room.started && !room.finished)) room.settings = require("./engine").sanitizeSettings(body.settings, room.settings);
         break;
       }
-      case "stop": needHost(); room.stopGame(now); break;
       case "pause": needHost(); room.togglePause(now); break;
       case "shuffle": needHost(); if (room.started && !room.finished) throw new Error("Locurile se amestecă doar între jocuri."); room.shuffleSeats(); break;
       case "setchips": {
@@ -717,22 +846,18 @@ function setGlobalAvatar(name, av) {
   }
 }
 function hubRoute(cmd, d, body, now) {
-  const admin = isMainHost(d), guest = friendGuest(d), name = d.n;
+  const admin = isMainHost(d), name = canon(d.n);
   if (cmd === "Go") {
     const t = String(body.target || "");
-    if ((t === "tournament" || t === "simple") && guest) throw new Error("Această masă este doar pentru jucătorii grupului.");
-    if (t === "tournament") { ensurePreset(); return { code: PRESET.code, token: sign(PRESET.code, name, admin, { v: curVer(name) }) }; }
-    if (t === "simple") { ensureSimple(); return { code: SIMPLE_CODE, token: sign(SIMPLE_CODE, name, admin, { v: curVer(name) }) }; }
-    if (t === "friends") {
-      if (!admin && !fInvited(name)) return { notInvited: true };
-      ensureFriends();
-      return { code: FRIENDS_CODE, token: admin ? sign(FRIENDS_CODE, PRESET.host, true) : guest ? body.token : sign(FRIENDS_CODE, name, false, { k: "m", v: curVer(name) }) };
-    }
     if (t === "training") { const code = practiceCode(name); const r = ensurePractice(code, name); return { code, token: r.p.token }; }
-    throw new Error("Necunoscut.");
+    const code = Object.keys(TKEY).find(c => TKEY[c] === t);
+    if (!code) throw new Error("Necunoscut.");
+    if (!hasTable(name, code)) return { notInvited: true, label: roomLabel(code) };
+    ensureTable(code);
+    return { code, token: tableToken(code, name) };
   }
   if (cmd === "Answer") {
-    const room = rooms.get(String(body.code || "")); if (!room || !GROUP_CODES.includes(room.code)) throw new Error("Invitația nu mai este valabilă.");
+    const room = rooms.get(String(body.code || "")); if (!room || !TABLES.includes(room.code)) throw new Error("Invitația nu mai este valabilă.");
     const p = room.findByName(name); if (!p) throw new Error("Nu ești la această masă.");
     room.answerInvite(p, !!body.ok);
     pushTo(PRESET.host, { title: body.ok ? `✅ ${name} participă` : `❌ ${name} nu poate`, body: `Răspuns la invitația ta (${roomLabel(room)}).`, tag: "answer-" + room.code, url: "/" });
@@ -754,22 +879,35 @@ function hubRoute(cmd, d, body, now) {
   throw new Error("Necunoscut.");
 }
 
-// ---------- 👑 meniul organizatorului: jucători, blocați, Poker Friends, cereri, copie de siguranță ----------
+// ---------- 👑 meniul organizatorului: fișa fiecărui jucător, POKER LIVE, cereri, copie de siguranță ----------
+function balancesOf(n) {
+  const out = {};
+  TABLES.forEach(c => { let b = 0, g = 0; ledger(c).games.forEach(x => { if (n in x.paid) { g++; b -= x.paid[n]; } if (x.w1 && x.w1.name === n) b += x.w1.amt; if (x.w2 && x.w2.name === n) b += x.w2.amt; }); if (g) out[c] = { bal: b, games: g }; });
+  return out;
+}
 function adminState() {
   cleanReqs();
-  const main = rooms.get(PRESET.code), fr = rooms.get(FRIENDS_CODE);
-  const online = (room, n) => !!(room && room.players.some(p => p.name.toLowerCase() === n.toLowerCase() && p.conns > 0));
+  const fr = rooms.get(FRIENDS_CODE), main = rooms.get(PRESET.code);
   return {
-    max: 10,
-    roster: A().roster.map(n => ({ name: n, host: n === PRESET.host, link: idLink(n), online: presence.has(low(n)), invited: fInvited(n) })),
-    blocked: A().blocked.map(n => ({ name: n, link: idLink(n) })),
-    friends: A().friends.list.map(f => ({ name: f.name, status: f.status, devices: (f.devices || []).length, link: idLink(f.name), online: presence.has(low(f.name)), invited: fInvited(f.name) })),
-    active: A().roster.length,
+    people: peopleNames().map(n => {
+      const p = person(n);
+      return { name: n, host: n === PRESET.host, guest: p.kind === "guest", link: idLink(n), online: presence.has(low(n)), blocked: !!p.blocked, tblock: p.tblock, note: p.note || "",
+        access: { live: liveAccess(n), tournament: !!p.access.tournament, simple: !!p.access.simple, friends: !!p.access.friends }, inLive: inList(liveList(), n), phones: (p.devices || []).length, bal: balancesOf(n) };
+    }),
+    live: liveList().map(n => ({ name: n, blocked: !!(officialMeta0(n).off || []).some(iv => !iv[1]), hasPerson: !!person(n), link: person(n) ? idLink(n) : null })),
     devReqs: [...devReqs].map(([id, v]) => ({ id, name: v.name, at: v.at, first: v.first })),
     accReqs: [...accReqs].filter(([, v]) => v.status === "pending").map(([id, v]) => ({ id, name: v.name, at: v.at })),
     mainRunning: !!(main && main.gameRunning()), friendsRunning: !!(fr && fr.gameRunning()),
     storage: APPDATA.storage, error: APPDATA.lastError,
   };
+}
+const officialMeta0 = name => ((OFFICIAL.data.meta || {})[UP(name)] || {});
+function newPerson(name, access) {
+  const n = UP(name);
+  if (!n || n.length < 2) throw new Error("Scrie numele (cel puțin 2 litere).");
+  if (person(n) || A().alias[n]) throw new Error(`Numele ${n} există deja. Alege alt nume.`);
+  A().people[n] = { kind: "guest", access: access || {}, blocked: false, tblock: {}, note: "", devices: [], ver: A().dver[n] || 0, at: Date.now() };
+  return n;
 }
 function officialAddPlayer(name) {
   const d = OFFICIAL.data;
@@ -777,133 +915,147 @@ function officialAddPlayer(name) {
   const m = officialMeta(name);
   if (!m.since) m.since = today();
 }
+function officialRemove(name) {
+  const d = OFFICIAL.data, lo = low(name);
+  d.players = d.players.filter(n => low(n) !== lo);
+  if (d.meta) Object.keys(d.meta).forEach(k => { if (low(k) === lo) delete d.meta[k]; });
+  Object.values(d.nights || {}).forEach(nt => {
+    ["absent", "paid", "blk", "pen"].forEach(k => { if (nt[k]) Object.keys(nt[k]).forEach(x => { if (low(x) === lo) delete nt[k][x]; }); });
+    Object.values(nt.pts || {}).forEach(g => { Object.keys(g).forEach(x => { if (low(x) === lo) delete g[x]; }); });
+  });
+}
+// redenumire: punctele, absențele, plățile și conturile trec pe numele nou; linkul vechi merge în continuare
+function renameEverywhere(from, to) {
+  const ren = obj => { if (obj && typeof obj === "object" && from in obj) { obj[to] = obj[from]; delete obj[from]; } };
+  const ap = A();
+  ap.people[to] = ap.people[from]; delete ap.people[from];
+  Object.keys(ap.alias).forEach(k => { if (ap.alias[k] === from) ap.alias[k] = to; });
+  ap.alias[from] = to; delete ap.alias[to];
+  TABLES.forEach(c => { const L = ledger(c); L.games.concat(...L.history.map(h => h.games || [])).forEach(g => { ren(g.paid); if (g.w1 && g.w1.name === from) g.w1.name = to; if (g.w2 && g.w2.name === from) g.w2.name = to; }); });
+  const fsd = ap.fscore || {};
+  fsd.players = (fsd.players || []).map(n => n === from ? to : n);
+  (fsd.games || []).forEach(g => ren(g.pts));
+  const od = OFFICIAL.data;
+  od.players = (od.players || []).map(n => n === from ? to : n).sort((a, b) => a.localeCompare(b, "ro"));
+  ren(od.meta || {});
+  Object.values(od.nights || {}).forEach(nt => { ["absent", "paid", "blk", "pen"].forEach(k => ren(nt[k])); Object.values(nt.pts || {}).forEach(ren); });
+  for (const room of rooms.values()) room.players.forEach(p => { if (!p.bot && p.name === from) p.name = to; });
+  [pushSubs, avatars].forEach(mp => { if (mp.has(low(from))) { mp.set(low(to), mp.get(low(from))); mp.delete(low(from)); } });
+  for (const v of devReqs.values()) if (v.name === from) v.name = to;
+}
 async function adminRoute(cmd, body, now) {
-  const name = UP(body.name);
-  const main = ensurePreset();
-  ensureSimple();
-  const done = (extra) => { saveApp(); broadcastAll("admin", { at: now }); TABLES.forEach(c => { const r = rooms.get(c); if (r) broadcast(r); }); scheduleHubs(); return Object.assign({ ok: true, state: adminState() }, extra || {}); };
+  const name = canon(body.name);
+  TABLES.forEach(c => ensureTable(c));
+  const done = (extra) => { saveApp(); broadcastAll("admin", { at: now }); syncTables(); return Object.assign({ ok: true, state: adminState() }, extra || {}); };
+  const need = () => { const p = person(name); if (!p) throw new Error("Persoana nu există."); return p; };
+  const notHost = () => { if (name === PRESET.host) throw new Error("Asta nu se poate face pentru gazdă."); };
   switch (cmd) {
     case "state": return { ok: true, state: adminState() };
-    // POKER TOURNAMENT: jucător nou
-    case "add": {
-      if (!name || name.length < 2) throw new Error("Scrie numele jucătorului (cel puțin 2 litere).");
-      if (rosterHas(name)) throw new Error("Există deja un jucător cu numele acesta.");
-      if (isBlocked(name)) throw new Error(`${name} este în lista celor blocați. Apasă „Reactivează” la numele lui.`);
-      if (friendOf(name)) throw new Error(`${name} este deja invitat la Poker Friends. Alege alt nume.`);
-      if (A().roster.length >= 10) throw new Error("Sunt deja 10 jucători, cât încap la masă. Elimină întâi pe cineva.");
-      A().roster.push(name); fixAppData();
-      officialAddPlayer(name); saveOfficial();
-      ensurePreset(); ensureSimple();
-      return done({ link: idLink(name) });
+    // persoană nouă (linkul merge doar pe telefonul ei, după ce o aprobi)
+    case "pAdd": {
+      const acc = {}; ["tournament", "simple", "friends"].forEach(k => acc[k] = !!(body.access || {})[k]);
+      if ((body.access || {}).live) acc.live = true;
+      const n = newPerson(body.name, acc);
+      if (acc.live) { officialAddPlayer(n); saveOfficial(); }
+      return done({ link: idLink(n), name: n });
     }
-    // blocare temporară: nu mai poate intra, punctajul rămâne
-    case "block": {
-      if (name === PRESET.host) throw new Error("Nu te poți elimina pe tine.");
-      if (!rosterHas(name)) throw new Error("Jucătorul nu este în listă.");
-      A().roster = A().roster.filter(n => n.toLowerCase() !== name.toLowerCase());
-      A().blocked.push(name);
-      A().friends.invited = A().friends.invited.filter(n => low(n) !== low(name));
-      const m = officialMeta(name); m.off = m.off || []; m.off.push([today(), null]); saveOfficial();
-      kickEverywhere(name, "Accesul tău a fost oprit de gazdă.");
+    case "pAccess": {
+      notHost(); const p = need(), k = String(body.key);
+      if (!ACC_KEYS.includes(k)) throw new Error("Necunoscut.");
+      p.access[k] = !!body.on;
+      if (k === "live") { if (!body.on && inList(liveList(), name)) p.access.live = false; if (body.on) p.access.live = true; saveOfficial(); }
+      const code = Object.keys(TKEY).find(c => TKEY[c] === k);
+      if (code && !body.on) kickName(code, name, `Nu mai ai acces la ${roomLabel(code)}.`, "closed");
+      if (code && body.on) pushTo(name, { title: `✅ Ai acces la ${roomLabel(code)}`, body: `${PRESET.host} ți-a dat acces. Deschide aplicația.`, tag: "acc-" + code, url: "/" });
       return done();
     }
-    case "unblock": {
-      if (!isBlocked(name)) throw new Error("Jucătorul nu este blocat.");
-      if (A().roster.length >= 10) throw new Error("Sunt deja 10 jucători. Elimină întâi pe cineva.");
-      A().blocked = A().blocked.filter(n => n.toLowerCase() !== name.toLowerCase());
-      A().roster.push(name); fixAppData();
-      const m = officialMeta(name); (m.off || []).forEach(iv => { if (!iv[1]) iv[1] = today(); }); saveOfficial();
-      ensurePreset(); ensureSimple();
+    case "pBlock": {
+      notHost(); const p = need();
+      p.blocked = !!body.on;
+      if (p.blocked) kickEverywhere(name, "Accesul tău a fost oprit de gazdă.");
       return done();
     }
-    // ștergere definitivă: dispare tot (punctaj, linkuri)
-    case "delete": {
-      if (name === PRESET.host) throw new Error("Nu te poți elimina pe tine.");
-      if (!isBlocked(name) && !rosterHas(name)) throw new Error("Jucătorul nu există.");
+    case "pTBlock": {
+      notHost(); const p = need(), code = String(body.code || "");
+      if (!TABLES.includes(code)) throw new Error("Masă necunoscută.");
+      if (body.on) { p.tblock[code] = true; kickName(code, name, `Gazda te-a blocat la ${roomLabel(code)}.`, "closed"); }
+      else { delete p.tblock[code]; p.access[TKEY[code]] = true; }
+      return done();
+    }
+    case "pNote": { const p = need(); p.note = String(body.note || "").slice(0, 500); return done(); }
+    case "pRename": {
+      notHost(); need();
+      const to = UP(body.to);
+      if (!to || to.length < 2) throw new Error("Scrie numele nou (cel puțin 2 litere).");
+      if (to === name) throw new Error("Numele este același.");
+      if (person(to) && canon(to) !== name) throw new Error(`Numele ${to} există deja. Alege alt nume.`);
+      for (const r of rooms.values()) if (TABLES.includes(r.code) && r.gameRunning() && r.findByName(name) && !r.findByName(name).spectator) throw new Error("Jucătorul e într-un joc acum. Redenumește-l după ce se termină jocul.");
+      renameEverywhere(name, to);
+      saveOfficial();
+      for (const room of rooms.values()) broadcast(room);
+      return done({ link: idLink(to), name: to });
+    }
+    case "pDelete": {
+      notHost(); const p = need();
       if (UP(body.confirm) !== name) throw new Error("Numele scris nu se potrivește. Nu am șters nimic.");
-      A().blocked = A().blocked.filter(n => n.toLowerCase() !== name.toLowerCase());
-      A().roster = A().roster.filter(n => n.toLowerCase() !== name.toLowerCase());
-      A().friends.invited = A().friends.invited.filter(n => low(n) !== low(name));
       kickEverywhere(name, "Linkul acesta nu mai este valabil.");
-      A().ver[name] = curVer(name) + 1;
-      A().friends.members = A().friends.members.filter(n => n.toLowerCase() !== name.toLowerCase());
-      const d = OFFICIAL.data;
-      d.players = d.players.filter(n => n.toLowerCase() !== name.toLowerCase());
-      if (d.meta) delete d.meta[name];
-      Object.values(d.nights || {}).forEach(nt => {
-        ["absent", "paid"].forEach(k => { if (nt[k]) delete nt[k][name]; });
-        Object.values(nt.pts || {}).forEach(g => { delete g[name]; });
-      });
+      A().dver[name] = (p.ver || 0) + 1;
+      delete A().people[name];
+      Object.keys(A().alias).forEach(k => { if (A().alias[k] === name) delete A().alias[k]; });
+      for (const [k, v] of devReqs) if (v.name === name) devReqs.delete(k);
+      if (inList(liveList(), name)) { officialRemove(name); saveOfficial(); }
+      return done();
+    }
+    case "pResetDevices": {
+      const p = need(); p.devices = [];
+      for (const k of [...deniedDevs.keys()]) if (k.startsWith(name + "|")) deniedDevs.delete(k);
+      kickEverywhere(name, "Gazda a resetat telefoanele aprobate. Deschide din nou linkul.");
+      return done();
+    }
+    // ---------- 🏆 POKER LIVE ----------
+    case "liveAdd": {
+      let n = UP(body.name);
+      if (!n || n.length < 2) throw new Error("Scrie numele (cel puțin 2 litere).");
+      if (inList(liveList(), canon(n))) throw new Error(`${canon(n)} este deja în POKER LIVE.`);
+      if (person(n)) { n = canon(n); const p = person(n); if (p.access.live === false) p.access.live = true; }
+      else n = newPerson(n, { live: true });
+      officialAddPlayer(n); saveOfficial();
+      return done({ link: idLink(n), name: n });
+    }
+    case "liveRemove": {
+      const n = liveList().find(x => low(x) === low(body.name)) || "";
+      if (!n) throw new Error("Numele nu este în POKER LIVE.");
+      if (n === PRESET.host) throw new Error("Nu te poți scoate pe tine.");
+      if (UP(body.confirm) !== UP(n)) throw new Error("Numele scris nu se potrivește. Nu am scos nimic.");
+      officialRemove(n);
+      const p = person(n); if (p && p.access.live === true) delete p.access.live;
       saveOfficial();
       return done();
     }
-    // ---------- Poker Friends ----------
-    case "fAdd": {
-      if (!name || name.length < 2) throw new Error("Scrie numele invitatului (cel puțin 2 litere).");
-      if (friendOf(name)) throw new Error("Există deja un invitat cu numele acesta.");
-      if (rosterHas(name) || isBlocked(name) || name === PRESET.host) throw new Error("Numele acesta e al unui jucător POKER TOURNAMENT. Pentru el folosește „Adaugă la Poker Friends” din lista grupului.");
-      const fv = A().friends.fver;
-      A().friends.list.push({ name, ver: fv[name] || 0, status: "ok", devices: [], at: now });
-      A().friends.list.sort((a, b) => a.name.localeCompare(b.name, "ro"));
-      return done({ link: "/masa/" + FRIENDS_CODE + "/" + friendsLink(name) });
-    }
-    case "fBlock": case "fUnblock": {
-      const f = friendOf(name); if (!f) throw new Error("Invitatul nu există.");
-      f.status = cmd === "fBlock" ? "blocked" : "ok";
-      if (cmd === "fBlock") { A().friends.invited = A().friends.invited.filter(n => low(n) !== low(f.name)); kickEverywhere(f.name, "Accesul tău a fost oprit de gazdă."); }
+    case "liveBlock": {
+      const n = liveList().find(x => low(x) === low(body.name)) || "";
+      if (!n) throw new Error("Numele nu este în POKER LIVE.");
+      const m = officialMeta(n); m.off = m.off || [];
+      if (!m.off.some(iv => !iv[1])) m.off.push([today(), null]);
+      saveOfficial();
       return done();
     }
-    case "fDelete": {
-      const f = friendOf(name); if (!f) throw new Error("Invitatul nu există.");
-      if (UP(body.confirm) !== f.name) throw new Error("Numele scris nu se potrivește. Nu am șters nimic.");
-      A().friends.list = A().friends.list.filter(x => x !== f);
-      A().friends.fver[f.name] = (f.ver || 0) + 1;
-      for (const [k, v] of devReqs) if (v.name === f.name) devReqs.delete(k);
-      A().friends.invited = A().friends.invited.filter(n => low(n) !== low(f.name));
-      kickEverywhere(f.name, "Linkul acesta nu mai este valabil.");
+    case "liveReset": {
+      const od = OFFICIAL.data, ar = od.archive = od.archive || [];
+      if (UP(body.confirm) !== "RESET") throw new Error("Scrie RESET ca să confirmi.");
+      ar.push({ at: now, players: od.players.slice(), nights: od.nights || {}, meta: od.meta || {} });
+      while (ar.length > 6) ar.shift();
+      od.nights = {}; const keep = {}; od.players.forEach(n => keep[n] = { since: today() }); od.meta = keep;
+      await OFFICIAL.save(od).catch(e => { throw new Error(e.message); });
+      broadcastOfficial();
       return done();
     }
-    case "fResetDevices": {
-      const f = friendOf(name); if (!f) throw new Error("Invitatul nu există.");
-      f.devices = [];
-      for (const k of [...deniedDevs.keys()]) if (k.startsWith(f.name + "|")) deniedDevs.delete(k);
-      kickName(FRIENDS_CODE, f.name, "Gazda a resetat telefoanele aprobate. Deschide din nou linkul.");
-      return done();
-    }
-    case "fMember": {
-      if (!rosterHas(name) || name === PRESET.host) throw new Error("Jucătorul nu este în grup.");
-      const list = A().friends.members.filter(n => n.toLowerCase() !== name.toLowerCase());
-      if (body.on) list.push(name);
-      A().friends.members = list;
-      if (!body.on) kickName(FRIENDS_CODE, name, "Nu mai ai acces la Poker Friends.");
-      return done();
-    }
-    // Poker Friends: invitația deschide masa pentru acel jucător
-    case "fInvite": {
-      const f = friendOf(name);
-      if (!(f && f.status === "ok") && !(rosterHas(name) && name !== PRESET.host)) throw new Error("Jucătorul nu poate fi invitat.");
-      const nm = f ? f.name : name;
-      A().friends.invited = A().friends.invited.filter(n => low(n) !== low(nm));
-      if (body.on) {
-        A().friends.invited.push(nm);
-        pushTo(nm, { title: "🃏 Invitație la Poker Friends", body: `${PRESET.host} te invită la masă. Atinge aici ca să intri.`, tag: "friends-inv", url: "/" });
-      } else kickName(FRIENDS_CODE, nm, "Gazda a închis masa Poker Friends pentru tine.", "closed");
-      return done();
-    }
-    case "fClose": {
-      const fr = rooms.get(FRIENDS_CODE);
-      if (fr && fr.started && !fr.finished) { fr.abortGame(); fr.addLog("Gazda a închis masa."); }
-      const names = A().friends.invited.slice();
-      A().friends.invited = [];
-      names.forEach(n => kickName(FRIENDS_CODE, n, "Gazda a închis masa Poker Friends.", "closed"));
-      if (fr) fr.players.filter(p => !p.bot && !isMainHost(verify(p.token))).forEach(p => kickToken(FRIENDS_CODE, p.token, "Gazda a închis masa Poker Friends.", "closed"));
-      return done();
-    }
+    // ---------- cereri ----------
     case "dev": {
       const rq = devReqs.get(String(body.id || "")); if (!rq) throw new Error("Cererea nu mai există.");
       devReqs.delete(String(body.id));
-      const f = friendOf(rq.name);
-      if (body.ok && f) { f.devices = (f.devices || []).filter(x => x !== rq.dev).concat(rq.dev).slice(-5); deniedDevs.delete(rq.name + "|" + rq.dev); }
+      const p = person(rq.name);
+      if (body.ok && p) { p.devices = (p.devices || []).filter(x => x !== rq.dev).concat(rq.dev).slice(-5); deniedDevs.delete(rq.name + "|" + rq.dev); }
       if (!body.ok) deniedDevs.set(rq.name + "|" + rq.dev, Date.now());
       return done();
     }
