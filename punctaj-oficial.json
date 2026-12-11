@@ -1,5 +1,5 @@
 {
- "savedAt": 1796998590113,
+ "savedAt": 1797008506469,
  "data": {
   "players": [
    "ANDREI",
@@ -524,6 +524,17 @@
      }
     },
     "note": ""
+   },
+   "s10": {
+    "date": "2026-12-11",
+    "absent": {
+     "ANDREI": true
+    },
+    "paid": {},
+    "pts": {},
+    "note": "",
+    "blk": {},
+    "pen": {}
    }
   },
   "meta": {
