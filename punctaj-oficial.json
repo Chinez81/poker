@@ -1,5 +1,5 @@
 {
- "savedAt": 1796423709557,
+ "savedAt": 1796998590113,
  "data": {
   "players": [
    "ANDREI",
@@ -305,11 +305,13 @@
     "date": "2026-11-13",
     "absent": {
      "MARIUS PDM": true,
-     "MIRCEA": true
+     "MIRCEA": true,
+     "KOSTICA": true
     },
     "paid": {
      "MARIUS PDM": "2026-11-20",
-     "MIRCEA": "2026-11-20"
+     "MIRCEA": "2026-11-20",
+     "KOSTICA": "2026-12-04"
     },
     "pts": {
      "g1": {
@@ -348,12 +350,20 @@
       "REMUS": 5
      }
     },
-    "note": ""
+    "note": "",
+    "blk": {},
+    "pen": {
+     "KOSTICA": true
+    }
    },
    "s07": {
     "date": "2026-11-20",
-    "absent": {},
-    "paid": {},
+    "absent": {
+     "KOSTICA": true
+    },
+    "paid": {
+     "KOSTICA": "2026-12-04"
+    },
     "pts": {
      "g1": {
       "MARIUS PDM": 2,
@@ -401,7 +411,11 @@
       "ANDU": 7
      }
     },
-    "note": ""
+    "note": "",
+    "blk": {},
+    "pen": {
+     "KOSTICA": true
+    }
    },
    "s08": {
     "date": "2026-11-27",
@@ -521,6 +535,9 @@
      ]
     ]
    }
-  }
+  },
+  "fixes": [
+   "kostica-absent-2026-11"
+  ]
  }
 }
