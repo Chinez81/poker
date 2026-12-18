@@ -1,5 +1,5 @@
 {
- "savedAt": 1797611843998,
+ "savedAt": 1797617284017,
  "data": {
   "players": [
    "ANDREI",
@@ -595,7 +595,15 @@
     "date": "2026-12-18",
     "absent": {},
     "paid": {},
-    "pts": {},
+    "pts": {
+     "g1": {
+      "MIRCEA": 1,
+      "MARIUS B": 2,
+      "KOSTICA": 3,
+      "CHINEZU": 4,
+      "ANDREI": 5
+     }
+    },
     "note": "",
     "blk": {},
     "pen": {}
