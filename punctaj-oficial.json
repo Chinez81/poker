@@ -1,5 +1,5 @@
 {
- "savedAt": 1797031706881,
+ "savedAt": 1797610112778,
  "data": {
   "players": [
    "ANDREI",
@@ -537,7 +537,9 @@
     "absent": {
      "ANDREI": true
     },
-    "paid": {},
+    "paid": {
+     "ANDREI": "2026-12-18"
+    },
     "pts": {
      "g1": {
       "CHINEZU": 2,
@@ -587,9 +589,7 @@
     },
     "note": "",
     "blk": {},
-    "pen": {
-     "ANDREI": false
-    }
+    "pen": {}
    }
   },
   "meta": {
