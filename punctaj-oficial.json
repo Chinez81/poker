@@ -1,5 +1,5 @@
 {
- "savedAt": 1797957348560,
+ "savedAt": 1797957488331,
  "data": {
   "players": [
    "ANDREI",
@@ -660,7 +660,9 @@
     "pts": {},
     "note": "",
     "blk": {},
-    "pen": {}
+    "pen": {
+     "KOSTICA": true
+    }
    }
   },
   "meta": {
