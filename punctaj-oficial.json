@@ -1,5 +1,5 @@
 {
- "savedAt": 1797961329033,
+ "savedAt": 1797961920718,
  "data": {
   "players": [
    "ANDREI",
@@ -668,7 +668,8 @@
       "MARIUS PDM": 7
      },
      "g2": {
-      "CHINEZU": 2
+      "CHINEZU": 2,
+      "MARIUS PDM": 3
      }
     },
     "note": "",
