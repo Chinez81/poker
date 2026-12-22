@@ -1,5 +1,5 @@
 {
- "savedAt": 1797634762632,
+ "savedAt": 1797957348560,
  "data": {
   "players": [
    "ANDREI",
@@ -647,6 +647,17 @@
       "REMUS": 7
      }
     },
+    "note": "",
+    "blk": {},
+    "pen": {}
+   },
+   "s12": {
+    "date": "2026-12-22",
+    "absent": {
+     "KOSTICA": true
+    },
+    "paid": {},
+    "pts": {},
     "note": "",
     "blk": {},
     "pen": {}
