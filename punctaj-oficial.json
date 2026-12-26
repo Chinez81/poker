@@ -1,5 +1,5 @@
 {
- "savedAt": 1797974061920,
+ "savedAt": 1798301615245,
  "data": {
   "players": [
    "ANDREI",
@@ -709,6 +709,18 @@
     "pen": {
      "KOSTICA": true
     }
+   },
+   "s13": {
+    "date": "2026-12-26",
+    "absent": {
+     "MARIUS PDM": true,
+     "REMUS": true
+    },
+    "paid": {},
+    "pts": {},
+    "note": "",
+    "blk": {},
+    "pen": {}
    }
   },
   "meta": {
