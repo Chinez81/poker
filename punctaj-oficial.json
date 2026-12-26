@@ -1,5 +1,5 @@
 {
- "savedAt": 1798301615245,
+ "savedAt": 1798303763187,
  "data": {
   "players": [
    "ANDREI",
@@ -717,7 +717,11 @@
      "REMUS": true
     },
     "paid": {},
-    "pts": {},
+    "pts": {
+     "g1": {
+      "MIRCEA": 3
+     }
+    },
     "note": "",
     "blk": {},
     "pen": {}
