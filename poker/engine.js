@@ -72,10 +72,19 @@ function handName(score) {
 const TABLE_COLORS = ["verde", "albastru", "rosu", "mov", "negru"];
 const EMOJIS = ["👍", "👏", "😂", "😮", "😡", "😭", "🔥", "🍀", "🤝", "💰"];
 const SETTINGS_VERSION = 3;
+// structura blindurilor: 30 de niveluri din 500 în 500 (sau din 1.000 în 1.000), apoi încă 10 niveluri
+// în care small blind crește cu 5.000 (respectiv 10.000); după nivelul 40 blindurile rămân la fel
+function structureFor(step) {
+  step = step === 1000 ? 1000 : 500;
+  const a = []; for (let i = 1; i <= 30; i++) a.push([step * i, 2 * step * i]);
+  let sb = step * 30; for (let i = 0; i < 10; i++) { sb += step * 10; a.push([sb, 2 * sb]); }
+  return a;
+}
 const DEFAULT_SETTINGS = {
   stack: 50000,
   levelMin: 6,
-  structure: Array.from({ length: 30 }, (_, i) => [500 * (i + 1), 1000 * (i + 1)]), // 500/1.000, 1.000/2.000 … 15.000/30.000
+  blindStep: 500, // 500 = 500/1.000 cu 50.000 fise · 1000 = 1.000/2.000 cu 100.000 fise
+  structure: structureFor(500),
   doubleAt3: true,
   doubleFrom: 3,
   bustLevelUp: true, // la fiecare jucător eliminat, blind-urile urcă imediat un nivel
@@ -118,6 +127,7 @@ function sanitizeSettings(s, base) {
   out.breakMin = int(s.breakMin, 1, 60, out.breakMin);
   out.shuffleSeats = bool(s.shuffleSeats, out.shuffleSeats);
   if (TABLE_COLORS.includes(s.tableColor)) out.tableColor = s.tableColor;
+  if (s.blindStep === 500 || s.blindStep === 1000) out.blindStep = s.blindStep;
   if (Array.isArray(s.structure)) {
     const st = s.structure.map(x => Array.isArray(x) ? [int(x[0], 1, 1e9, 0), int(x[1], 1, 1e9, 0)] : null)
       .filter(x => x && x[0] > 0 && x[1] >= x[0]);
@@ -420,9 +430,7 @@ class Room {
       this.blinds = { sb: st[this.level][0], bb: st[this.level][1] };
       this.addLog(`Blind-urile cresc la ${fmt(this.blinds.sb)}/${fmt(this.blinds.bb)}.`);
     } else {
-      this.level++;
-      this.blinds = { sb: this.blinds.sb * 2, bb: this.blinds.bb * 2 };
-      this.addLog(`Blind-urile cresc la ${fmt(this.blinds.sb)}/${fmt(this.blinds.bb)}.`);
+      // după ultimul nivel (40) blindurile rămân la fel
     }
     if (this.level + 1 === this.settings.anteFromLevel && this.settings.antePct) this.addLog(`De acum se joacă și cu ante (${fmt(this.anteNow())}).`);
     this.levelEndsAt += this.settings.levelMin * 60000;
@@ -432,7 +440,7 @@ class Room {
     const st = this.settings.structure, aliveN = this.alive().length;
     if (this.settings.doubleAt3 && aliveN <= this.settings.doubleFrom) return { sb: this.blinds.sb * 2, bb: this.blinds.bb * 2 };
     if (this.level + 1 < st.length) return { sb: st[this.level + 1][0], bb: st[this.level + 1][1] };
-    return { sb: this.blinds.sb * 2, bb: this.blinds.bb * 2 };
+    return { sb: this.blinds.sb, bb: this.blinds.bb };
   }
 
   startHand(now) {
@@ -909,4 +917,4 @@ class Room {
   }
 }
 
-module.exports = { SETTINGS_VERSION, Room, DEFAULT_SETTINGS, sanitizeSettings, best7, score5, cmp, handName, newDeck, EMOJIS, TABLE_COLORS };
+module.exports = { SETTINGS_VERSION, structureFor, Room, DEFAULT_SETTINGS, sanitizeSettings, best7, score5, cmp, handName, newDeck, EMOJIS, TABLE_COLORS };

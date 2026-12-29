@@ -57,7 +57,7 @@
     const ll = store.get("poker:lastLink"), mm = ll && ll.match(/^\/masa\/(POKER8|FRIENDS)\/(s\.[A-Za-z0-9_-]+\.[a-f0-9]{20})$/);
     if (mm) { store.set(IDK, mm[2]); store.set("poker:idCode", mm[1]); }
   }
-  function goHome() { if (window.Official && window.Official.hasUnsaved && window.Official.hasUnsaved()) return toast("Ai modificări nesalvate la punctaj. Salvează-le întâi."); location.href = "/"; }
+  function goHome() { if ((window.Official && window.Official.hasUnsaved && window.Official.hasUnsaved()) || (window.Mini && window.Mini.hasUnsaved && window.Mini.hasUnsaved())) return toast("Ai modificări nesalvate. Salvează-le întâi."); location.href = "/"; }
   let restored = false;
 
   // ---------- sunete ----------
@@ -348,6 +348,30 @@
   }
 
   // ---------- punctajul oficial ----------
+  // ⏱ timerul (unul singur, pentru turneu și mini turneu)
+  const myName = () => (HS && HS.name) || (S && (S.players.find(p => p.me) || {}).name) || "";
+  window.PokerTimer.init({
+    me: myName,
+    api: (op, extra) => fetch("/api/timer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ token: store.get(IDK) || token, dev: DEV, op }, extra || {})) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Nu a mers."); return j; }),
+    toast: m => toast(m),
+    notif: { state: () => notifState(), ask: () => subscribePush(true) },
+    home: () => goHome(),
+  });
+  // 🎲 MINI TURNEU LIVE
+  async function openMini() {
+    let p;
+    try {
+      const r = await fetch("/api/mini?token=" + encodeURIComponent(store.get(IDK) || token || "") + "&dev=" + encodeURIComponent(DEV), { cache: "no-store" });
+      p = await r.json();
+      if (!r.ok) return toast(p.error || "Nu ai acces la MINI TURNEU LIVE.");
+    } catch (_) { return toast("MINI TURNEU LIVE nu s-a putut încărca. Verifică internetul."); }
+    const idTok = store.get(IDK) || token;
+    const postId = (route, body) => fetch("/api/" + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ token: idTok, dev: DEV }, body)) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Nu a mers."); return j; });
+    window.Mini.open(p, { toast, confirm: confirmBox, typed: (t, x, n, ok) => window.PokerAdmin.confirmName(t, x, n, ok),
+      save: data => postId("mini", { data }), admin: (cmd, body) => postId("adm_" + cmd, body || {}),
+      reload: async () => { const r = await fetch("/api/mini?token=" + encodeURIComponent(idTok) + "&dev=" + encodeURIComponent(DEV), { cache: "no-store" }); return r.json(); },
+      home: () => goHome() });
+  }
   const liveUrl = () => "/api/official?token=" + encodeURIComponent(store.get(IDK) || token || "") + "&dev=" + encodeURIComponent(DEV);
   async function openOfficial() {
     let p;
@@ -470,13 +494,14 @@
   document.addEventListener("pointerdown", () => { if (needTapAudio) { needTapAudio = false; Object.values(vIn).forEach(c => c.audio && c.audio.play().catch(() => {})); } });
   function applyVoiceVolume() { Object.values(vIn).forEach(c => { if (c.audio) { c.audio.volume = voiceVol; c.audio.muted = voiceMuted; } }); }
 
-  // ---------- fise: 500 mov · 1.000 galben · 2.000 gri · 5.000 verde (ca fisele voastre reale) ----------
-  const CHIP_VALS = [5000, 2000, 1000, 500];
+  // ---------- fise: 500 mov · 1.000 galben · 2.000 gri · 5.000 roz · 10.000 maro (ca fisele voastre reale) ----------
+  const CHIP_VALS = [10000, 5000, 2000, 1000, 500];
   const CHIP_COL = {
     500: { base: "#7a1d6c", edge: "#4f0f45", holo: "#ff4fc1", holo2: "#ffb3e6" },
     1000: { base: "#e9c11b", edge: "#a88308", holo: "#ffd84a", holo2: "#fff3b0" },
     2000: { base: "#8e949c", edge: "#5d636b", holo: "#d9dee5", holo2: "#ffffff" },
-    5000: { base: "#16803f", edge: "#0b4f25", holo: "#3dff8b", holo2: "#c9ffe0" },
+    5000: { base: "#e0559a", edge: "#a02a68", holo: "#c13ab0", holo2: "#ffc2ef" },
+    10000: { base: "#9a3b2c", edge: "#5e1f16", holo: "#a8322a", holo2: "#ffb8a3" },
   };
   function chipSvg(v, withLabel) {
     const c = CHIP_COL[v], id = "g" + v + (withLabel ? "L" : "");
@@ -539,6 +564,8 @@
     es.addEventListener("blocked", ev => { let msg = ""; try { msg = JSON.parse(ev.data).msg; } catch (_) {} blockedOut(msg); });
     es.addEventListener("admin", () => { if (S && S.admin && window.PokerAdmin) window.PokerAdmin.refresh(); });
     es.addEventListener("fscore", ev => { try { window.PokerAdmin && window.PokerAdmin.fscoreUpdate(JSON.parse(ev.data)); } catch (_) {} });
+    es.addEventListener("mini", ev => { try { window.Mini && window.Mini.update(JSON.parse(ev.data)); } catch (_) {} });
+    es.addEventListener("timer", ev => { try { window.PokerTimer.update(JSON.parse(ev.data)); } catch (_) {} });
     es.addEventListener("mute", () => { if (voiceOn) micOff(); toast("🔇 Gazda ți-a oprit microfonul."); });
     es.addEventListener("rtc", ev => { try { const m = JSON.parse(ev.data); onRtc(m.from, m.data); } catch (_) {} });
     es.onmessage = ev => {
@@ -634,6 +661,8 @@
       if (HS.admin && window.PokerAdmin && HS.adminReqs !== drawHub._reqs) { drawHub._reqs = HS.adminReqs; window.PokerAdmin.refresh(); }
       hubInviteModal();
     };
+    hubEs.addEventListener("mini", ev => { try { window.Mini && window.Mini.update(JSON.parse(ev.data)); } catch (_) {} });
+    hubEs.addEventListener("timer", ev => { try { window.PokerTimer.update(JSON.parse(ev.data)); } catch (_) {} });
     hubEs.addEventListener("official", ev => { try { window.Official && window.Official.update(JSON.parse(ev.data)); } catch (_) {} });
     hubEs.addEventListener("blocked", ev => { let msg = ""; try { msg = JSON.parse(ev.data).msg; } catch (_) {} hubEs.close(); blockedOut(msg); });
     hubEs.onerror = async () => {
@@ -663,6 +692,8 @@
     let g = "";
     if (HS.admin) g += hubBtn("adminMenu", "👑", "Meniu gazdă", HS.adminReqs ? `${HS.adminReqs} ${HS.adminReqs === 1 ? "cerere așteaptă" : "cereri așteaptă"}` : "jucători, acces, linkuri, copie", "gold");
     if (ac.live) g += hubBtn("official", "🏆", "POKER LIVE", "clasamentul turneului live", "t-live");
+    if (ac.mini) g += hubBtn("mini", "🎲", "MINI TURNEU LIVE", "jocuri, clasament și conturi", "t-mini");
+    if (ac.timer) g += hubBtn("timer", "⏱", "TIMER", "ceasul pentru jocul live", "t-timer");
     if (ac.tournament) g += hubBtn("hubGo", "🟢", "POKER TOURNAMENT", live("POKER8") || "turneul online, cu punctaj", "t-green", 'data-t="tournament"');
     if (ac.simple) g += hubBtn("hubGo", "🔵", "POKER SIMPLE GAME", live("SIMPLE") || "joc simplu, cu sau fără rebuy", "t-blue", 'data-t="simple"');
     if (ac.friends) g += hubBtn("hubGo", "🔴", "POKER FRIENDS", live("FRIENDS") || "masa cu prietenii", "t-red", 'data-t="friends"');
@@ -706,6 +737,8 @@
       if (a === "hubGo") return await hubGo(b.dataset.t);
       if (a === "hubAnswer") { await post("hubAnswer", { code: b.dataset.code, ok: b.dataset.ok === "1" }); if (b.dataset.ok === "1") return hubGo(TARGET[b.dataset.code]); return toast("Am anunțat gazda că nu poți acum."); }
       if (a === "official") return openOfficial();
+      if (a === "mini") return openMini();
+      if (a === "timer") return window.PokerTimer.open();
       if (a === "mySettings") return openMySettings();
       if (a === "home") return goHome();
       if (await adminActions(a, b)) return;
@@ -1052,6 +1085,7 @@
     if (a === "tUnblock") { await post("adm_pTBlock", { name: b.dataset.name, code: S.code, on: false }); toast(`${b.dataset.name} poate intra din nou, cu același link.`); return true; }
     if (a === "tGive") { await post("adm_pAccess", { name: b.dataset.name, key: TARGET[S.code], on: true }); toast(`${b.dataset.name} are acum acces la această masă.`); return true; }
     if (a === "evRebuy") { store.set("poker:rebuy:" + S.code, b.dataset.v); rerenderChooser(); return true; }
+    if (a === "blindStep") { await post("blindStep", { step: Number(b.dataset.v) }); toast(b.dataset.v === "1000" ? "Blinduri 1.000/2.000 · 100.000 fise" : "Blinduri 500/1.000 · 50.000 fise"); return true; }
     return false;
   }
   const rebuyChoice = () => (store.get("poker:rebuy:" + (S && S.code)) ?? (S && S.friendsRoom ? "0" : "1")) === "1";
@@ -1128,11 +1162,18 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
     return cur + `<div class="chooser">
       ${fixed ? "" : `<div class="seg2"><button class="${t === "simplu" ? "on" : ""}" data-act="evType" data-v="simplu">Joc simplu</button><button class="${t === "turneu" ? "on" : ""}" data-act="evType" data-v="turneu">Turneu</button></div>`}
       ${t === "turneu" ? `<label class="f">Câte jocuri are turneul<input class="t num" type="number" id="evGames" min="1" max="50" value="${evGames}"></label><label class="switch"><input type="checkbox" id="evScoring" ${evScoring ? "checked" : ""}> Cu punctaj (locul 1 = 8 p … locul 8 = 1 p)</label>` : rebuySeg()}
+      ${S.tableRoom ? blindSeg() : ""}
       <button class="btn primary wide" data-act="newEventInvite">📨 Invită toți și așteaptă răspunsurile</button>
       <button class="btn wide" data-act="newEvent">${t === "turneu" ? "Pornește turneul acum" : "Pornește jocul acum"} (fără invitație)</button>
       ${ev && !ev.done ? `<button class="btn small" data-act="chooserClose">Înapoi</button>` : ""}</div>`;
   }
 
+  // blindurile și fisele, alese la începutul jocului
+  function blindSeg() {
+    const st = S.settings.blindStep === 1000 ? 1000 : 500;
+    return `<h3 class="sub">Blinduri și fise</h3><div class="seg2 blindseg"><button class="${st === 500 ? "on" : ""}" data-act="blindStep" data-v="500"><b>500 / 1.000</b><small>50.000 fise</small></button><button class="${st === 1000 ? "on" : ""}" data-act="blindStep" data-v="1000"><b>1.000 / 2.000</b><small>100.000 fise</small></button></div>
+      <p class="hint">Blindurile cresc cu ${fmt(st)} la fiecare nivel până la nivelul 30 (${fmt(st * 30)} / ${fmt(st * 60)}), apoi cu ${fmt(st * 10)} până la nivelul 40 (${fmt(st * 130)} / ${fmt(st * 260)}). Un nivel durează ${S.settings.levelMin} minute.</p>`;
+  }
   function rebuySeg() {
     if (!(S.simpleRoom || S.friendsRoom)) return `<p class="hint">Un singur joc. Reintrarea (rebuy) se setează mai jos, în Setările mesei.</p>`;
     const on = rebuyChoice(), s2 = S.settings;
@@ -1214,6 +1255,7 @@ ${me && me.link ? `<p class="hint">Păstrează linkul tău de gazdă (butonul Co
   function settingsRead() {
     const s = S.settings;
     return `<div class="ro-set">
+      <span>Blinduri</span><b>${s.blindStep === 1000 ? "din 1.000 în 1.000 (1.000/2.000)" : "din 500 în 500 (500/1.000)"}</b>
       <span>Fise la început</span><b>${fmt(s.stack)}</b>
       <span>Durata unui nivel</span><b>${s.levelMin} min</b>
       <span>Timp de gândire</span><b>${s.turnSec} sec${s.timeBankSec ? ` + buton de ${s.timeBankSec} sec extra` : ""}</b>

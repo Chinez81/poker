@@ -51,7 +51,7 @@ window.PokerAdmin = (() => {
     return new Promise(resolve => {
       const m = document.createElement("div"); m.className = "modal";
       m.innerHTML = `<div class="modal-box left"><h3>${esc(title)}</h3><p>${text}</p>
-        <label class="f">Scrie numele <b>${esc(name)}</b> ca să confirmi<input class="t" id="cfName" autocomplete="off" autocapitalize="characters"></label>
+        <label class="f">Scrie <b>${esc(name)}</b> ca să confirmi<input class="t" id="cfName" autocomplete="off" autocapitalize="characters"></label>
         <button class="btn red wide" id="cfOk" disabled>${esc(okLabel)}</button><button class="btn wide" id="cfNo">Renunță</button></div>`;
       document.body.appendChild(m);
       const inp = m.querySelector("#cfName"), ok = m.querySelector("#cfOk");
@@ -165,7 +165,7 @@ window.PokerAdmin = (() => {
     if (state && (state.accReqs.length || state.devReqs.length)) h += `<section class="panel"><h2>🔔 Cereri care așteaptă</h2>${alertsHtml(ctx)}</section>`;
     if (createdLink) h += `<section class="panel newlink"><h2>✅ Link creat pentru ${esc(createdLink.name)}</h2><div class="link">${esc(ctx.origin + createdLink.link)}</div><div class="share">${linkBtns(createdLink.kind, createdLink.name, createdLink.link)}</div><p class="hint">Când îl deschide prima dată, primești o cerere: apasă Acceptă. Linkul merge apoi doar pe telefonul lui. Vede doar mesele bifate în fișa lui.</p></section>`;
     if (state) {
-      const ACC = [["live", "🏆", "POKER LIVE"], ["tournament", "🟢", "TOURNAMENT"], ["simple", "🔵", "SIMPLE"], ["friends", "🔴", "FRIENDS"]];
+      const ACC = [["live", "🏆", "POKER LIVE"], ["mini", "🎲", "MINI TURNEU"], ["tournament", "🟢", "TOURNAMENT"], ["simple", "🔵", "SIMPLE"], ["friends", "🔴", "FRIENDS"]];
       let p = `<p class="hint">Atinge un nume ca să deschizi fișa lui: link, acces la mese, blocări, notă, redenumire, conturi.</p><div class="plist">`;
       state.people.forEach(x => {
         const icons = x.blocked ? '<span class="tag blk">🔒 blocat</span>' : ACC.filter(([k]) => x.access[k]).map(([k, i]) => `<span class="acc ${Object.keys(x.tblock || {}).some(c => x.tblock[c] && ({ POKER8: "tournament", SIMPLE: "simple", FRIENDS: "friends" })[c] === k) ? "off" : ""}">${i}</span>`).join("");
@@ -210,7 +210,7 @@ window.PokerAdmin = (() => {
       <p class="hint">${x.host ? "Gazda (tu)" : x.guest ? `Link legat de telefon · ${x.phones ? `📱 ${x.phones} ${x.phones === 1 ? "telefon aprobat" : "telefoane aprobate"}` : "n-a intrat încă"}` : "Jucător din grup"}${x.online ? " · <b style='color:var(--ok)'>online</b>" : ""}</p>
       <h3 class="sub">🔗 Link</h3><div class="share">${linkBtns(x.guest ? "friend" : "main", x.name, x.link)}${x.guest && x.phones ? `<button class="btn small" data-fa="phones">📱 Resetează telefonul</button>` : ""}</div>`;
     if (!x.host) {
-      h += `<h3 class="sub">✅ Acces</h3><div class="accchk">${box("live", x.access.live, "🏆 POKER LIVE")}${TBL.map(([c, l, k]) => box(k, x.access[k], l)).join("")}</div>
+      h += `<h3 class="sub">✅ Acces</h3><div class="accchk">${box("live", x.access.live, "🏆 POKER LIVE")}${box("mini", x.access.mini, "🎲 MINI TURNEU LIVE")}${TBL.map(([c, l, k]) => box(k, x.access[k], l)).join("")}</div>
         <h3 class="sub">🔒 Blocare</h3><div class="accchk">${TBL.filter(([c, l, k]) => x.access[k] || (x.tblock || {})[c]).map(([c, l]) => `<label class="switch"><input type="checkbox" data-ftb="${c}" ${(x.tblock || {})[c] ? "checked" : ""}> blocat la ${l}</label>`).join("") || `<p class="hint">Nu are acces la nicio masă.</p>`}
         <label class="switch red"><input type="checkbox" data-fblock ${x.blocked ? "checked" : ""}> 🔒 Blocat general (nu mai intră deloc în aplicație)</label></div>`;
     }

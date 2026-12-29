@@ -4,7 +4,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { Room, DEFAULT_SETTINGS } = require("./engine");
+const { Room, DEFAULT_SETTINGS, structureFor } = require("./engine");
 const Push = require("./push");
 const { OfficialStore } = require("./official-store");
 
@@ -90,7 +90,7 @@ const UP = n => String(n || "").trim().replace(/\s+/g, " ").slice(0, 18).toUpper
 const A = () => APPDATA.data;
 const TKEY = { POKER8: "tournament", SIMPLE: "simple", FRIENDS: "friends" };
 const DEF_COLOR = { POKER8: "verde", SIMPLE: "albastru", FRIENDS: "rosu" };
-const ACC_KEYS = ["live", "tournament", "simple", "friends"];
+const ACC_KEYS = ["live", "tournament", "simple", "friends", "mini"];
 // datele vechi (lista grupului + prietenii Poker Friends) devin „persoane”, fiecare cu accesul ei
 function migratePeople(d) {
   const people = {}, dver = {};
@@ -111,6 +111,12 @@ function fixAppData() {
   Object.values(d.people).forEach(p => { p.access = p.access || {}; p.tblock = p.tblock || {}; p.devices = p.devices || []; p.note = p.note || ""; p.ver = p.ver || 0; });
   TABLES.forEach(c => { const L = d.ledger[c] = d.ledger[c] || {}; L.fee = Math.max(0, Math.round(Number(L.fee) || 0)); L.games = L.games || []; L.history = L.history || []; L.since = L.since || Date.now(); });
   d.fscore = d.fscore || { players: [], games: [], finals: [] };
+  if (!d.mini || !d.mini.cur) d.mini = { cur: newMini(50), archive: (d.mini && d.mini.archive) || [] };
+}
+// 🎲 MINI TURNEU LIVE: la început apar toți jucătorii din POKER LIVE (gazda îi debifează pe cei care nu joacă)
+function newMini(miza) {
+  const names = ((OFFICIAL && OFFICIAL.data && OFFICIAL.data.players) || PRESET.roster).slice();
+  return { at: Date.now(), miza: miza || 50, players: names.map(n => ({ name: n, on: true })), games: Array.from({ length: 5 }, () => ({ pres: {}, pts: {}, w1: null, w2: null, fond: null })) };
 }
 const inList = (list, n) => (list || []).some(x => String(x).toLowerCase() === String(n || "").toLowerCase());
 // numele actual al unei persoane (după redenumire, linkurile vechi duc la numele nou)
@@ -126,6 +132,14 @@ function liveAccess(n) {
   if (p.access.live === true || p.access.live === false) return p.access.live;
   return inList(liveList(), n);
 }
+// cine vede MINI TURNEU LIVE: toți cei din aplicație, dacă gazda nu le-a scos bifa
+function miniAccess(n) {
+  n = canon(n); if (n === PRESET.host) return true;
+  const p = person(n); if (!p || p.blocked) return false;
+  return p.access.mini !== false;
+}
+// cine vede TIMERUL: cei cu POKER LIVE sau MINI TURNEU
+const timerAccess = n => liveAccess(n) || miniAccess(n);
 // cine poate intra la o masă: bifa mesei, fără blocare generală și fără blocare la masa aceea
 function hasTable(n, code) {
   n = canon(n); if (n === PRESET.host) return true;
@@ -233,6 +247,7 @@ function ensureTable(code) {
   let room = rooms.get(code);
   if (!room) {
     const st = Object.assign({ tableColor: DEF_COLOR[code] }, code === PRESET.code ? {} : { rebuyUntilLevel: 6, rebuyMax: 5 }, A().tset[code] || {});
+    if (st.blindStep !== 500 && st.blindStep !== 1000) { st.blindStep = st.stack >= 100000 ? 1000 : 500; st.structure = structureFor(st.blindStep); } // setări vechi: structura nouă, până la nivelul 40
     room = wireRoom(new Room(code, null, st));
     room.manualEnd = true; // jocul se încheie doar când gazda apasă „🏁 Joc încheiat”
     if (code === FRIENDS_CODE) { room.friends = true; room.tournamentRules = true; }
@@ -258,6 +273,19 @@ function broadcastOfficial() {
   const msg = "event: official\ndata: " + JSON.stringify(officialPayload()) + "\n\n";
   for (const set of streams.values()) for (const s of set) { const d = verify(s.token); if (d && liveAccess(d.n)) { try { s.res.write(msg); } catch (_) {} } }
   for (const h of hubs) if (liveAccess(h.name)) { try { h.res.write(msg); } catch (_) {} }
+}
+function miniPayload() { return { mini: A().mini, savedAt: APPDATA.savedAt, storage: APPDATA.storage }; }
+function broadcastMini() {
+  const msg = "event: mini\ndata: " + JSON.stringify(miniPayload()) + "\n\n";
+  for (const set of streams.values()) for (const s of set) { const d = verify(s.token); if (d && miniAccess(d.n)) { try { s.res.write(msg); } catch (_) {} } }
+  for (const h of hubs) if (miniAccess(h.name)) { try { h.res.write(msg); } catch (_) {} }
+}
+// la ștergerea unei persoane: dispare din mini turneu doar dacă n-a jucat nimic (altfel rămâne în calcule)
+function miniForget(name) {
+  const c = A().mini && A().mini.cur; if (!c) return;
+  const played = c.games.some(g => (g.pres || {})[name] === true || Number.isFinite((g.pts || {})[name]));
+  if (played) c.players.forEach(p => { if (p.name === name) p.on = false; });
+  else { c.players = c.players.filter(p => p.name !== name); c.games.forEach(g => { delete (g.pres || {})[name]; delete (g.pts || {})[name]; }); }
 }
 function broadcastAll(event, data) {
   const msg = "event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n";
@@ -401,7 +429,7 @@ const hubs = new Set(); // {res, name, admin, guest, token}
 function hubState(h) {
   const n = canon(h.name);
   const st = { name: n, admin: h.admin, guest: isGuestName(n), appVersion: APP_VERSION, running: null, invites: [], adminReqs: 0, access: {} };
-  st.access.live = liveAccess(n); TABLES.forEach(c => st.access[TKEY[c]] = hasTable(n, c));
+  st.access.live = liveAccess(n); st.access.mini = miniAccess(n); st.access.timer = timerAccess(n); TABLES.forEach(c => st.access[TKEY[c]] = hasTable(n, c));
   const run = runningTable();
   if (run) st.running = { code: run, label: roomLabel(run), canEnter: hasTable(n, run) };
   TABLES.forEach(c => {
@@ -481,7 +509,9 @@ async function api(req, res, url) {
     const d = body.data;
     if (!d || typeof d !== "object" || typeof d.nights !== "object" || JSON.stringify(d).length > 400000) return json(res, 400, { error: "Date invalide." });
     try {
+      if (OFFICIAL.data.finished) return json(res, 400, { error: "Turneul e încheiat (🏁 FINAL TURNEU). Pentru unul nou: 👥 Jucători → 🔄 Turneu nou." });
       const data = Object.assign({}, OFFICIAL.data, { nights: d.nights });
+      if (Number(d.seri) >= 20 && Number(d.seri) <= 60) data.seri = Math.round(Number(d.seri));
       // deblocare: perioada de blocare se închide azi (serile lipsă au primit deja varianta aleasă)
       if (body.unblock) { const m = officialMeta(body.unblock); delete m.blocked; (m.off || []).forEach(iv => { if (!iv[1]) iv[1] = today(); }); }
       const r = await OFFICIAL.save(data);
@@ -491,6 +521,44 @@ async function api(req, res, url) {
       broadcastOfficial();
       return json(res, 502, { error: e.message });
     }
+  }
+  // 🎲 MINI TURNEU LIVE
+  if (req.method === "GET" && route === "mini") {
+    const d = verify(url.searchParams.get("token"));
+    const ap = d ? accessProblem(d, url.searchParams.get("dev"), "MINI") : null;
+    if (ap) return json(res, ap.status, ap.body);
+    if (!d || !miniAccess(d.n)) return json(res, 403, { error: "Nu ai acces la MINI TURNEU LIVE. Cere gazdei acces." });
+    const p = miniPayload(); p.me = canon(d.n); p.canEdit = isMainHost(d);
+    if (p.canEdit) { p.links = {}; A().mini.cur.players.forEach(x => { const q = person(x.name); p.links[x.name] = q ? { link: idLink(x.name), guest: q.kind === "guest", blocked: !!q.blocked } : null; }); }
+    return json(res, 200, p);
+  }
+  if (req.method === "POST" && route === "mini") {
+    let body; try { body = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
+    if (!isMainHost(verify(body.token))) return json(res, 403, { error: "Doar organizatorul poate modifica MINI TURNEUL." });
+    const c = A().mini.cur, d = body.data;
+    if (c.finished) return json(res, 400, { error: "Mini turneul e încheiat. Pornește unul nou: 👥 Participanți → 🔄 Mini turneu nou." });
+    if (!d || !Array.isArray(d.games) || !Array.isArray(d.players) || JSON.stringify(d).length > 300000) return json(res, 400, { error: "Date invalide." });
+    const num = v => v === null || v === "" || v === undefined ? null : (Number.isFinite(Number(v)) ? Math.round(Number(v)) : null);
+    c.miza = Math.max(0, num(d.miza) || 0);
+    c.players = d.players.filter(x => x && x.name).map(x => ({ name: UP(x.name), on: !!x.on })).slice(0, 60);
+    c.games = d.games.slice(0, 200).map(g => {
+      const pres = {}, pts = {};
+      Object.entries((g && g.pres) || {}).forEach(([k, v]) => { pres[UP(k)] = !!v; });
+      Object.entries((g && g.pts) || {}).forEach(([k, v]) => { const n = num(v); if (n !== null) pts[UP(k)] = n; });
+      return { pres, pts, w1: num(g && g.w1), w2: num(g && g.w2), fond: num(g && g.fond) };
+    });
+    try { await APPDATA.save(APPDATA.data); } catch (e) { broadcastMini(); return json(res, 502, { error: e.message }); }
+    broadcastMini();
+    return json(res, 200, { ok: true, savedAt: APPDATA.savedAt, storage: APPDATA.storage });
+  }
+  // ⏱ TIMER: îl văd toți cei cu POKER LIVE sau MINI TURNEU; comenzile le dă cine „ține ceasul”
+  if (req.method === "POST" && route === "timer") {
+    let body; try { body = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
+    const d = verify(body.token);
+    const ap = d ? accessProblem(d, body.dev, "TIMER") : null; if (ap) return json(res, ap.status, ap.body);
+    if (!d || !timerAccess(d.n)) return json(res, 403, { error: "Nu ai acces la timer." });
+    try { return json(res, 200, { ok: true, timer: timerCmd(String(body.op || "get"), body, Date.now(), canon(d.n)) }); }
+    catch (e) { return json(res, 400, { error: e.message }); }
   }
   if (req.method === "GET" && route === "roster") return json(res, 200, { names: peopleNames().filter(n => n !== PRESET.host && person(n).kind === "member" && !person(n).blocked) });
   if (req.method === "GET" && route === "accessStatus") {
@@ -543,6 +611,7 @@ async function api(req, res, url) {
     room.touched = now;
     const pname = p.name; presAdd(pname, 1);
     broadcast(room);
+    if (sd && timerAccess(sd.n) && A().timer) res.write("event: timer\ndata: " + JSON.stringify(timerView()) + "\n\n");
     const ping = setInterval(() => { try { res.write(": ping\n\n"); } catch (_) {} }, 20000);
     req.on("close", () => {
       clearInterval(ping); presAdd(pname, -1);
@@ -562,6 +631,7 @@ async function api(req, res, url) {
     const h = { res, name: d.n, admin: isMainHost(d), guest: friendGuest(d), token };
     hubs.add(h); presAdd(d.n, 1);
     res.write("data: " + JSON.stringify(hubState(h)) + "\n\n");
+    if (timerAccess(h.name) && A().timer) res.write("event: timer\ndata: " + JSON.stringify(timerView()) + "\n\n");
     const ping = setInterval(() => { try { res.write(": ping\n\n"); } catch (_) {} }, 20000);
     req.on("close", () => { clearInterval(ping); hubs.delete(h); presAdd(d.n, -1); });
     return;
@@ -695,6 +765,17 @@ async function api(req, res, url) {
       case "leave": room.removePlayer(p.token, now); break;
       case "rebuy": room.rebuy(p, now); break;
       case "seat": room.chooseSeat(p, body.seat); break;
+      // blindurile jocului: din 500 în 500 (50.000 fise) sau din 1.000 în 1.000 (100.000 fise)
+      case "blindStep": {
+        needHost();
+        if (room.started && !room.finished) throw new Error("Blindurile se aleg înainte de joc.");
+        const step = Number(body.step) === 1000 ? 1000 : 500;
+        const { sanitizeSettings } = require("./engine");
+        room.settings = sanitizeSettings({ blindStep: step, stack: step * 100, structure: structureFor(step) }, room.settings);
+        if (TABLES.includes(room.code)) { A().tset[room.code] = room.settings; saveApp(); }
+        room.addLog(`Gazda a ales blindurile ${step === 1000 ? "1.000/2.000 cu 100.000 fise" : "500/1.000 cu 50.000 fise"}.`);
+        break;
+      }
       case "settings": {
         needHost();
         if (room.practice) throw new Error("La masa de antrenament setările sunt fixe.");
@@ -892,7 +973,7 @@ function adminState() {
     people: peopleNames().map(n => {
       const p = person(n);
       return { name: n, host: n === PRESET.host, guest: p.kind === "guest", link: idLink(n), online: presence.has(low(n)), blocked: !!p.blocked, tblock: p.tblock, note: p.note || "",
-        access: { live: liveAccess(n), tournament: !!p.access.tournament, simple: !!p.access.simple, friends: !!p.access.friends }, inLive: inList(liveList(), n), phones: (p.devices || []).length, bal: balancesOf(n) };
+        access: { live: liveAccess(n), tournament: !!p.access.tournament, simple: !!p.access.simple, friends: !!p.access.friends, mini: miniAccess(n) }, inLive: inList(liveList(), n), phones: (p.devices || []).length, bal: balancesOf(n) };
     }),
     live: liveList().map(n => ({ name: n, blocked: !!(officialMeta0(n).off || []).some(iv => !iv[1]), hasPerson: !!person(n), link: person(n) ? idLink(n) : null })),
     devReqs: [...devReqs].map(([id, v]) => ({ id, name: v.name, at: v.at, first: v.first })),
@@ -935,6 +1016,8 @@ function renameEverywhere(from, to) {
   const fsd = ap.fscore || {};
   fsd.players = (fsd.players || []).map(n => n === from ? to : n);
   (fsd.games || []).forEach(g => ren(g.pts));
+  const mm = ap.mini || {};
+  [mm.cur].concat(mm.archive || []).forEach(c => { if (!c) return; (c.players || []).forEach(x => { if (x.name === from) x.name = to; }); (c.games || []).forEach(g => { ren(g.pres); ren(g.pts); }); });
   const od = OFFICIAL.data;
   od.players = (od.players || []).map(n => n === from ? to : n).sort((a, b) => a.localeCompare(b, "ro"));
   ren(od.meta || {});
@@ -955,6 +1038,7 @@ async function adminRoute(cmd, body, now) {
     case "pAdd": {
       const acc = {}; ["tournament", "simple", "friends"].forEach(k => acc[k] = !!(body.access || {})[k]);
       if ((body.access || {}).live) acc.live = true;
+      if ((body.access || {}).mini === false) acc.mini = false;
       const n = newPerson(body.name, acc);
       if (acc.live) { officialAddPlayer(n); saveOfficial(); }
       return done({ link: idLink(n), name: n });
@@ -990,7 +1074,7 @@ async function adminRoute(cmd, body, now) {
       if (to === name) throw new Error("Numele este același.");
       if (person(to) && canon(to) !== name) throw new Error(`Numele ${to} există deja. Alege alt nume.`);
       for (const r of rooms.values()) if (TABLES.includes(r.code) && r.gameRunning() && r.findByName(name) && !r.findByName(name).spectator) throw new Error("Jucătorul e într-un joc acum. Redenumește-l după ce se termină jocul.");
-      renameEverywhere(name, to);
+      renameEverywhere(name, to); broadcastMini();
       saveOfficial();
       for (const room of rooms.values()) broadcast(room);
       return done({ link: idLink(to), name: to });
@@ -1004,6 +1088,7 @@ async function adminRoute(cmd, body, now) {
       Object.keys(A().alias).forEach(k => { if (A().alias[k] === name) delete A().alias[k]; });
       for (const [k, v] of devReqs) if (v.name === name) devReqs.delete(k);
       if (inList(liveList(), name)) { officialRemove(name); saveOfficial(); }
+      miniForget(name); broadcastMini();
       return done();
     }
     case "pResetDevices": {
@@ -1040,12 +1125,23 @@ async function adminRoute(cmd, body, now) {
       saveOfficial();
       return done();
     }
-    case "liveReset": {
+    // 🏁 FINAL TURNEU: turneul se închide și se păstrează integral în arhivă
+    case "liveFinal": {
       const od = OFFICIAL.data, ar = od.archive = od.archive || [];
-      if (UP(body.confirm) !== "RESET") throw new Error("Scrie RESET ca să confirmi.");
-      ar.push({ at: now, players: od.players.slice(), nights: od.nights || {}, meta: od.meta || {} });
-      while (ar.length > 6) ar.shift();
-      od.nights = {}; const keep = {}; od.players.forEach(n => keep[n] = { since: today() }); od.meta = keep;
+      if (od.finished) throw new Error("Turneul e deja încheiat.");
+      if (UP(body.confirm) !== "FINAL") throw new Error("Scrie FINAL ca să confirmi.");
+      ar.push(JSON.parse(JSON.stringify({ at: now, final: true, players: od.players, nights: od.nights || {}, meta: od.meta || {}, seri: od.seri || 20 })));
+      od.finished = { at: now };
+      await OFFICIAL.save(od).catch(e => { throw new Error(e.message); });
+      broadcastOfficial();
+      return done();
+    }
+    // 🔄 Turneu nou: de la zero, cu aceleași nume (se pot schimba apoi)
+    case "liveNew": {
+      const od = OFFICIAL.data;
+      if (!od.finished) throw new Error("Apasă întâi 🏁 FINAL TURNEU, ca turneul de acum să se păstreze în arhivă.");
+      if (UP(body.confirm) !== "NOU") throw new Error("Scrie NOU ca să confirmi.");
+      od.nights = {}; const keep = {}; od.players.forEach(n => keep[n] = { since: today() }); od.meta = keep; od.seri = 20; delete od.finished;
       await OFFICIAL.save(od).catch(e => { throw new Error(e.message); });
       broadcastOfficial();
       return done();
@@ -1073,6 +1169,39 @@ async function adminRoute(cmd, body, now) {
       if (set) for (const st of set) { try { st.res.write("event: fscore\ndata: " + JSON.stringify(A().fscore) + "\n\n"); } catch (_) {} }
       return { ok: true, savedAt: APPDATA.savedAt, storage: APPDATA.storage };
     }
+    case "timer": return { ok: true, timer: timerCmd(String(body.op || "get"), body, now, PRESET.host) };
+    case "miniAdd": {
+      const c = A().mini.cur; if (c.finished) throw new Error("Mini turneul e încheiat.");
+      let n = UP(body.name);
+      if (!n || n.length < 2) throw new Error("Scrie numele (cel puțin 2 litere).");
+      let created = false;
+      if (person(n)) { n = canon(n); const p = person(n); if (p.access.mini === false) delete p.access.mini; }
+      else { n = newPerson(n, { mini: true }); created = true; }
+      const ex = c.players.find(x => x.name === n);
+      if (ex) ex.on = true; else c.players.push({ name: n, on: true });
+      await APPDATA.save(APPDATA.data).catch(e => { throw new Error(e.message); });
+      broadcastMini();
+      return done({ link: idLink(n), name: n, created });
+    }
+    case "miniFinal": {
+      const m = A().mini, c = m.cur;
+      if (c.finished) throw new Error("Mini turneul e deja încheiat.");
+      if (UP(body.confirm) !== "FINAL") throw new Error("Scrie FINAL ca să confirmi.");
+      c.finished = { at: now };
+      m.archive.push(JSON.parse(JSON.stringify(c)));
+      await APPDATA.save(APPDATA.data).catch(e => { throw new Error(e.message); });
+      broadcastMini();
+      return done();
+    }
+    case "miniNew": {
+      const m = A().mini;
+      if (!m.cur.finished) throw new Error("Apasă întâi 🏁 FINAL, ca mini turneul de acum să se păstreze în arhivă.");
+      if (UP(body.confirm) !== "NOU") throw new Error("Scrie NOU ca să confirmi.");
+      m.cur = newMini(m.cur.miza);
+      await APPDATA.save(APPDATA.data).catch(e => { throw new Error(e.message); });
+      broadcastMini();
+      return done();
+    }
     case "backup": return { ok: true, backup: { app: "POKER KY", at: new Date(now).toISOString(), date: today(), appData: A(), official: OFFICIAL.data } };
     default: throw new Error("Comandă necunoscută.");
   }
@@ -1084,6 +1213,95 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/health") { res.writeHead(200); return res.end("ok"); }
   serveStatic(req, res);
 });
+
+// ---------- ⏱ TIMER (unul singur: îl văd toți cei cu POKER LIVE sau MINI TURNEU) ----------
+// „Ține ceasul” o singură persoană: la ea sună alarma și ea dă comenzile. Dacă nu-l ține nimeni, sună la gazdă.
+// Ceasul merge pe server: timpul e corect chiar dacă telefonul e blocat sau se pierde internetul.
+// Niveluri 0–29 = blinduri, nivelul 30 = „ceas liber” (fără blinduri).
+const TIMER_FREE = 30;
+function timerState() {
+  const t = A().timer = A().timer || {};
+  t.step = t.step === 1000 ? 1000 : 500;
+  t.min = Math.min(120, Math.max(1, Number(t.min) || 6));
+  t.level = Math.min(TIMER_FREE, Math.max(0, Math.round(Number(t.level) || 0)));
+  if (!t.running && !(t.leftMs >= 0)) t.leftMs = t.min * 60000;
+  return t;
+}
+const timerBlinds = (t, lvl) => lvl >= TIMER_FREE ? null : [t.step * (lvl + 1), t.step * 2 * (lvl + 1)];
+function timerView() {
+  const t = timerState(), now = Date.now();
+  return { step: t.step, min: t.min, level: t.level, free: t.level >= TIMER_FREE, running: !!t.running, endsAt: t.endsAt || 0, leftMs: t.running ? Math.max(0, t.endsAt - now) : Math.max(0, t.leftMs || 0),
+    alarm: !!t.alarm, holder: timerHolder(), blinds: timerBlinds(t, t.level), next: t.level >= TIMER_FREE ? null : t.level + 1 >= TIMER_FREE ? "free" : timerBlinds(t, t.level + 1), serverNow: now };
+}
+function timerHolder() { const t = A().timer || {}; const h = t.holder && person(t.holder) && timerAccess(t.holder) ? canon(t.holder) : null; return h || PRESET.host; }
+function broadcastTimer() {
+  const msg = "event: timer\ndata: " + JSON.stringify(timerView()) + "\n\n";
+  for (const h of hubs) if (timerAccess(h.name)) { try { h.res.write(msg); } catch (_) {} }
+  for (const set of streams.values()) for (const s of set) { const d = verify(s.token); if (d && timerAccess(d.n)) { try { s.res.write(msg); } catch (_) {} } }
+}
+let timerSaveT = null;
+function timerSave() { clearTimeout(timerSaveT); timerSaveT = setTimeout(saveApp, 1500); }
+function timerStartLevel(t, lvl, now) {
+  t.level = Math.min(TIMER_FREE, Math.max(0, lvl));
+  t.running = true; t.endsAt = now + t.min * 60000; t.leftMs = t.min * 60000;
+  t.alarm = false; t.pre5 = false; t.lastPush = 0;
+}
+function timerCmd(op, body, now, who) {
+  const t = timerState();
+  who = canon(who || PRESET.host);
+  const ctrl = ["start", "pause", "next", "prev", "fwd", "reset", "free", "newgame", "cfg"];
+  if (ctrl.includes(op) && who !== timerHolder()) throw new Error(`Ceasul îl ține ${timerHolder()}. Apasă întâi „🔔 Eu țin ceasul”.`);
+  switch (op) {
+    case "get": break;
+    case "hold": t.holder = who; break; // bifa se mută la cine a apăsat
+    case "stop": { // ⏹ OPREȘTE CEASUL: oricine; ceasul rămâne la nivelul la care era
+      if (t.running) t.leftMs = Math.max(0, t.endsAt - now);
+      t.running = false; t.alarm = false; t.pre5 = false;
+      if (!(t.leftMs > 0)) t.leftMs = t.min * 60000;
+      break;
+    }
+    case "start": if (t.alarm || t.running) break; t.running = true; t.endsAt = now + Math.max(1000, t.leftMs || t.min * 60000); t.pre5 = t.endsAt - now <= 5000; break;
+    case "pause": if (!t.running) break; t.leftMs = Math.max(0, t.endsAt - now); t.running = false; break;
+    case "next": timerStartLevel(t, t.level >= TIMER_FREE ? TIMER_FREE : t.level + 1, now); break; // la ceasul liber, NEXT îl pornește din nou
+    case "prev": timerStartLevel(t, t.level - 1, now); break;
+    case "fwd": timerStartLevel(t, t.level + 1, now); break;
+    case "reset": timerStartLevel(t, t.level, now); break;
+    case "free": timerStartLevel(t, TIMER_FREE, now); break;
+    case "newgame": t.level = 0; t.running = false; t.alarm = false; t.leftMs = t.min * 60000; t.pre5 = false; break;
+    case "cfg": {
+      if (body.step === 500 || body.step === 1000) t.step = body.step;
+      if (body.min !== undefined) { const m = Math.round(Number(body.min) * 2) / 2; if (!(m >= 1 && m <= 120)) throw new Error("Durata: între 1 și 120 de minute."); t.min = m; if (!t.running && !t.alarm) t.leftMs = t.min * 60000; }
+      break;
+    }
+    default: throw new Error("Comandă necunoscută.");
+  }
+  if (op !== "get") { timerSave(); broadcastTimer(); }
+  return timerView();
+}
+function timerLabel(t) { const b = timerBlinds(t, t.level); return b ? `Nivelul ${t.level + 1}: ${fmtN(b[0])} / ${fmtN(b[1])}` : "Ceas liber"; }
+const fmtN = n => Number(n).toLocaleString("ro-RO");
+// verificare la fiecare jumătate de secundă: notificare cu 5 secunde înainte, la final, apoi la fiecare 3 secunde până la NEXT
+setInterval(() => {
+  const t = A().timer; if (!t || (!t.running && !t.alarm)) return;
+  const now = Date.now();
+  if (t.running && !t.pre5 && t.endsAt - now <= 5000 && t.endsAt - now > 0) {
+    t.pre5 = true; pushTo(timerHolder(), { title: "⏱ Mai sunt 5 secunde", body: timerLabel(t), tag: "timer-" + now, url: "/", timer: true });
+  }
+  if (t.running && now >= t.endsAt) {
+    t.running = false; t.leftMs = 0; t.alarm = true; t.lastPush = 0; timerSave(); broadcastTimer();
+  }
+  if (t.alarm && now - (t.lastPush || 0) >= 3000) {
+    t.lastPush = now;
+    const nx = t.level >= TIMER_FREE ? "Apasă NEXT ca să-l pornești din nou." : t.level + 1 >= TIMER_FREE ? "Apasă NEXT: urmează ceasul liber." : `Apasă NEXT: urmează ${fmtN(timerBlinds(t, t.level + 1)[0])} / ${fmtN(timerBlinds(t, t.level + 1)[1])}.`;
+    pushTo(timerHolder(), { title: "⏰ TIMPUL A EXPIRAT!", body: `${timerLabel(t)}. ${nx}`, tag: "timer-" + now, url: "/", timer: true });
+  }
+}, 500);
+// Render (plan gratuit) oprește serverul după 15 minute fără vizite: cât timp merge timerul, îl ținem treaz
+setInterval(() => {
+  const t = A().timer, ext = process.env.RENDER_EXTERNAL_URL;
+  if (!ext || !t || (!t.running && !t.alarm)) return;
+  try { require("https").get(ext.replace(/\/$/, "") + "/health", r => r.resume()).on("error", () => {}); } catch (_) {}
+}, 4 * 60 * 1000);
 
 // game clock
 setInterval(() => {

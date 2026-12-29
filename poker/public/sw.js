@@ -14,7 +14,9 @@ self.addEventListener("push", event => {
         if (r.ok) msg = Object.assign(msg, await r.json());
       }
     } catch (_) {}
-    const urgent = /10 secunde/.test(msg.title || "");
+    // timerul POKER LIVE: notificarea nouă o înlocuiește pe cea veche (fiecare sună din nou)
+    if (String(msg.tag || "").startsWith("timer")) { try { (await self.registration.getNotifications()).forEach(n => { if (String(n.tag || "").startsWith("timer")) n.close(); }); } catch (_) {} }
+    const urgent = /10 secunde|EXPIRAT|5 secunde/.test(msg.title || "");
     await self.registration.showNotification(msg.title, {
       body: msg.body,
       tag: msg.tag || "poker",

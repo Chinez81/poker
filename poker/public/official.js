@@ -2,7 +2,8 @@
 // Punctajul oficial al turneului live: 20 de seri, prezență, penalizări, puncte, clasament, fondul finalei.
 // Doar gazda completează și salvează; ceilalți văd în timp real.
 window.Official = (() => {
-  const TAXA = 50, LOC2 = 100, FOND = 50, PENAL = 50, SERI = 20, JOCURI = 5, FOND_TINTA = 5000;
+  const TAXA = 50, LOC2 = 100, FOND = 50, PENAL = 50, JOCURI = 5, FOND_TINTA = 5000;
+  const SERI_MIN = 20; // 20 de seri; după seara 20 gazda poate adăuga altele (➕ Adaugă seara)
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const lei = n => Number(n || 0).toLocaleString("ro-RO") + " lei";
   const nid = n => "s" + String(n).padStart(2, "0");
@@ -12,6 +13,8 @@ window.Official = (() => {
 
   let typedFn = null, printFn = null;
   let root = null, state = null, players = [], allPlayers = [], canWrite = false, saveFn = null, onToast = () => {}, lastGames = [], me = null, adminFn = null, confirmFn = null, liveInfo = null, archView = null;
+  let canBase = false, arch = null; // canBase = gazda; arch = turneu din arhivă deschis (doar de văzut)
+  const SERI = () => Math.max(SERI_MIN, Number(state && state.seri) || SERI_MIN);
   let dirty = false, saving = false, savedAt = null, storage = "", remotePending = null;
   let cur = 1, tab = "seara", game = 1;
 
@@ -23,6 +26,7 @@ window.Official = (() => {
     savedAt = payload.savedAt || null; storage = payload.storage || "";
     lastGames = payload.lastGames || lastGames || [];
     if (payload.me) me = payload.me;
+    canWrite = canBase && !state.finished; // turneul încheiat nu se mai modifică
   }
   // cine apare într-o seară: jucătorii adăugați apar de la data adăugării; cei blocați nu mai apar (punctele rămân)
   function inNight(id, d) {
@@ -104,7 +108,7 @@ window.Official = (() => {
     const r = {}; ids.forEach((id, i) => { r[id] = (i > 0 && tot[id] === tot[ids[i - 1]]) ? r[ids[i - 1]] : i + 1; });
     return { r, ids };
   }
-  function lastNight() { let l = 0; for (let i = 1; i <= SERI; i++) if (hasData(i)) l = i; return l; }
+  function lastNight() { let l = 0; for (let i = 1; i <= SERI(); i++) if (hasData(i)) l = i; return l; }
 
   // ---------- afișare ----------
   function render() {
@@ -114,11 +118,36 @@ window.Official = (() => {
     root.querySelectorAll(".ofc-tab").forEach(b => b.classList.toggle("on", b.dataset.otab === tab));
     const body = root.querySelector(".ofc-body");
     const y = body.scrollTop;
-    if (tab === "jucatori" && !canWrite) tab = "clasament";
-    body.innerHTML = tab === "seara" ? viewNight() : tab === "clasament" ? viewStandings() : tab === "jucatori" ? viewPlayers() : tab === "conturi" ? viewAccounts() : viewMoney();
+    if (tab === "jucatori" && (!canBase || arch)) tab = "clasament";
+    body.innerHTML = bannerHtml() + (tab === "seara" ? viewNight() : tab === "clasament" ? viewStandings() : tab === "jucatori" ? viewPlayers() : tab === "conturi" ? viewAccounts() : viewMoney());
     body.scrollTop = y;
     renderSaveBar();
     const on = body.querySelector(".nchip.on"); if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
+  }
+  // banner: turneu din arhivă / turneu încheiat
+  function bannerHtml() {
+    if (arch) return `<div class="arch-banner">📚 <b>ARHIVĂ</b> · turneu încheiat pe ${fmtTime(arch.at)}${arch.win ? ` · 🏆 ${esc(arch.win)}` : ""}<button class="btn small" data-oact="archExit">↩ Înapoi la turneul curent</button></div>`;
+    if (state.finished) { const w = winner(); return `<div class="arch-banner fin">🏁 <b>TURNEU ÎNCHEIAT</b> pe ${fmtTime(state.finished.at)}${w ? ` · 🏆 câștigător: <b>${esc(w)}</b>` : ""}${canBase ? `<br><span class="hint">Pentru un turneu nou: tabul 👥 Jucători → 🔄 Turneu nou.</span>` : ""}</div>`; }
+    return "";
+  }
+  function winner() { const l = lastNight(); if (!l) return ""; const rk = ranks(generalUpTo(l)); return rk.ids[0] ? nameOf(rk.ids[0]) : ""; }
+  function archEnter(i) {
+    const a = (state.archive || [])[i]; if (!a) return;
+    if (dirty) return onToast("Salvează întâi modificările.");
+    const full = JSON.parse(JSON.stringify(a));
+    arch = { keep: { state, players, allPlayers, canWrite, tab, cur, game, acctOpen }, at: a.at };
+    state = { players: full.players || [], nights: full.nights || {}, meta: full.meta || {}, seri: full.seri || SERI_MIN, finished: { at: a.at }, archive: [] };
+    allPlayers = state.players.map(n => ({ id: n, name: n })); players = allPlayers; canWrite = false;
+    arch.win = winner(); tab = "clasament"; cur = lastNight() || 1; game = 1; acctOpen = null;
+    render(); root.querySelector(".ofc-body").scrollTop = 0;
+  }
+  function archExit() {
+    if (!arch) return;
+    const k = arch.keep; arch = null;
+    ({ state, players, allPlayers, canWrite, tab, cur, game, acctOpen } = k);
+    if (arch && arch.pending) setData(arch.pending);
+    if (k.pending) setData(k.pending);
+    render();
   }
   function statusHtml() {
     if (saving) return "Se salvează…";
@@ -146,8 +175,9 @@ window.Official = (() => {
     const s = nightSummary(cur), d = s.d, dis = canWrite ? "" : " disabled";
     let h = "";
     if (!canWrite) h += `<div class="ofc-ro">Vezi POKER LIVE. Doar organizatorul îl completează.</div>`;
-    h += `<section class="panel"><h2>♠ Seara nr. ${cur}<span class="aside">din ${SERI}</span></h2><div class="ofc-nights">`;
-    for (let i = 1; i <= SERI; i++) h += `<button class="nchip${i === cur ? " on" : ""}${hasData(i) ? " has" : ""}" data-oact="night" data-n="${i}">${i}</button>`;
+    h += `<section class="panel"><h2>♠ Seara nr. ${cur}<span class="aside">din ${SERI()}</span></h2><div class="ofc-nights">`;
+    for (let i = 1; i <= SERI(); i++) h += `<button class="nchip${i === cur ? " on" : ""}${hasData(i) ? " has" : ""}" data-oact="night" data-n="${i}">${i}</button>`;
+    if (canWrite) h += `<button class="nchip addn" data-oact="addNight" aria-label="Adaugă o seară">➕</button>`;
     h += `</div><div class="ofc-rowf"><label for="ofc-date">Data serii</label>${canWrite ? `<input type="date" id="ofc-date" class="t" value="${esc(d.date || "")}">` : `<b>${d.date ? fmtDate(d.date) : "—"}</b>`}</div></section>`;
     h += `<section class="panel"><h2><span class="red">♥</span> Prezență și penalizări</h2><div class="plist">`;
     players.forEach(p => {
@@ -215,7 +245,7 @@ window.Official = (() => {
   }
   function viewStandings() {
     const last = lastNight();
-    if (!last) return `<div class="panel"><p class="hint">Clasamentul apare după ce se trec punctele primei seri.</p></div>`;
+    if (!last) return `<div class="panel"><p class="hint">Clasamentul apare după ce se trec punctele primei seri.</p></div>` + archiveHtml();
     const tot = generalUpTo(last), { r, ids } = ranks(tot);
     const sums = []; for (let i = 1; i <= last; i++) sums.push(nightSummary(i));
     const dues = owed(last);
@@ -314,12 +344,13 @@ window.Official = (() => {
   function archiveHtml() {
     const ar = (state.archive || []);
     if (!ar.length) return "";
-    return `<section class="panel"><h2>♦ Turnee anterioare</h2>${ar.slice().reverse().map((a, k) => { const i = ar.length - 1 - k, x = archStats(a); return `<details class="evbox"><summary><b>🏆 ${esc(x.ids[0] || "")}</b> <span class="muted">· arhivat ${fmtTime(a.at)} · ${x.last} seri · fond ${lei(x.fond)}</span></summary><div class="tw"><table class="res"><thead><tr><th>Loc</th><th class="nm">Jucător</th><th>Puncte</th><th>Absențe</th></tr></thead><tbody>${x.ids.map(id => `<tr class="${x.r[id] === 1 ? "first" : ""}"><td>${x.r[id]}</td><td class="nm">${esc(id)}</td><td class="pts">${x.tot[id]}</td><td>${x.miss[id] || 0}</td></tr>`).join("")}</tbody></table></div></details>`; }).join("")}</section>`;
+    if (arch) return "";
+    return `<section class="panel"><h2>📚 Arhivă turnee<span class="aside">${ar.length}</span></h2><div class="plist">${ar.slice().reverse().map((a, k) => { const i = ar.length - 1 - k, x = archStats(a); return `<button class="acctrow" data-oact="archOpen" data-i="${i}"><span class="nm">🏆 ${esc(x.ids[0] || "—")}</span><span class="muted">încheiat ${fmtTime(a.at)} · ${x.last} seri · fond ${lei(x.fond)}</span><b>📂 Deschide</b></button>`; }).join("")}</div><p class="hint">Deschizi turneul exact cum a fost la final: seri, clasament, conturi și fond (doar de văzut).</p></section>`;
   }
   function archStats(a) {
     const keep = [state, players, allPlayers];
     try {
-      state = { players: a.players || [], nights: a.nights || {}, meta: a.meta || {} };
+      state = { players: a.players || [], nights: a.nights || {}, meta: a.meta || {}, seri: a.seri || SERI_MIN };
       allPlayers = state.players.map(n => ({ id: n, name: n })); players = allPlayers;
       const last = lastNight(), tot = generalUpTo(last), rk = ranks(tot), miss = {};
       let fond = 0; for (let i = 1; i <= last; i++) { const s = nightSummary(i); fond += s.fond + s.penPaid; s.absIds.concat(s.blkIds).forEach(id => miss[id] = (miss[id] || 0) + 1); }
@@ -356,6 +387,7 @@ window.Official = (() => {
   // ---------- 👥 Jucătorii POKER LIVE (doar gazda) ----------
   const waHref = (n, l) => "https://wa.me/?text=" + encodeURIComponent(`Salut ${n}! Linkul tău pentru POKER KY (POKER LIVE): ${location.origin}${l}`);
   function viewPlayers() {
+    if (state.finished) return `<section class="panel"><h2>🔄 Turneu nou</h2><button class="btn primary wide" data-oact="lnew">🔄 Turneu nou</button><p class="hint">Pornește un turneu nou de la zero, cu aceleași nume. După pornire poți scoate, adăuga sau înlocui jucători aici.</p></section>`;
     if (!liveInfo) { loadLive(); return `<p class="hint">Se încarcă…</p>`; }
     let h = `<section class="panel"><h2>➕ Adaugă un nume</h2><div class="share"><input class="t" id="ofcAdd" maxlength="18" placeholder="Numele jucătorului" autocapitalize="characters" style="flex:1;min-width:0"><button class="btn primary" data-oact="ladd">Adaugă</button></div>
       <p class="hint">Apare imediat în clasament și pe foaia de tipărit și primește link (WhatsApp) ca să vadă POKER LIVE. Accesul la mese i-l dai din 👑 Meniu gazdă → fișa lui.</p></section>`;
@@ -369,7 +401,7 @@ window.Official = (() => {
     });
     h += `</div><p class="hint">🔒 Blochează = rămâne în clasament până la final; în serile în care lipsește apare BLOCAT. La 🔓 Deblochează alegi pentru fiecare seară lipsă: blocat sau absent, cu sau fără penalizare. ➖ Scoate = dispare cu tot punctajul (nu face asta în timpul turneului: folosește blocarea).</p></section>`;
     h += `<section class="panel"><h2>🖨️ Foaia de punctaj</h2><div class="share"><button class="btn" data-oact="print" data-mode="full">🖨️ Foaia serii (cu totaluri)</button><button class="btn" data-oact="print" data-mode="blank">🖨️ Foaie goală</button></div><p class="hint">Jucătorii activi (fără cei blocați), în ordine alfabetică.</p></section>`;
-    h += `<section class="panel"><h2>🔄 Turneu nou</h2><button class="btn red" data-oact="lreset">🔄 Reset turneu</button><p class="hint">Începe un turneu nou de la zero (seri, puncte, absențe, fond). Numele rămân. Turneul de acum se păstrează la „Turnee anterioare” (în Clasament).</p></section>`;
+    h += `<section class="panel"><h2>🏁 Final turneu</h2><button class="btn red wide" data-oact="lfinal">🏁 FINAL TURNEU</button><p class="hint">Închide turneul și îl păstrează integral în 📚 Arhivă (în Clasament). Apoi pornești turneul nou cu 🔄 Turneu nou.</p></section>`;
     return h;
   }
   async function loadLive() { if (!adminFn || loadLive.busy) return; loadLive.busy = true; try { const r = await adminFn("state"); liveInfo = r.state.live; } catch (e) { onToast(e.message); } loadLive.busy = false; if (root && tab === "jucatori") render(); }
@@ -378,7 +410,7 @@ window.Official = (() => {
   function unblockWindow(id) {
     const m = (state.meta || {})[id] || {}, iv = (m.off || []).find(x => !x[1]), from = iv ? iv[0] : "";
     const list = [];
-    for (let i = 1; i <= SERI; i++) { const d = peek(i); if (!d || !d.date || d.date < from) continue; if (withNight(d, () => stOf(id, d)) === "B") list.push({ i, d }); }
+    for (let i = 1; i <= SERI(); i++) { const d = peek(i); if (!d || !d.date || d.date < from) continue; if (withNight(d, () => stOf(id, d)) === "B") list.push({ i, d }); }
     const opts = [["B0", "BLOCAT fără penalizare"], ["B1", "BLOCAT cu penalizare 50 lei"], ["A0", "ABSENT fără penalizare"], ["A1", "ABSENT cu penalizare 50 lei"]];
     const sel = n => `<select class="t ubsel" data-n="${n}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>`;
     const md = document.createElement("div"); md.className = "modal";
@@ -427,14 +459,20 @@ window.Official = (() => {
   async function onClick(e) {
     if (e.target.closest("[data-oclose]")) return close();
     if (e.target.closest("[data-ohome]")) { if (dirty) return onToast("Ai modificări nesalvate. Apasă 💾 Salvează sau ✕ ca să renunți."); root.remove(); root = null; if (location.pathname === "/" && document.querySelector(".hub")) return; location.href = "/"; return; }
-    const t = e.target.closest("[data-otab]"); if (t) { tab = t.dataset.otab; render(); root.querySelector(".ofc-body").scrollTop = 0; return; }
+    const t = e.target.closest("[data-otab]"); if (t && t.dataset.otab === "timer") { if (window.PokerTimer) window.PokerTimer.open(); return; }
+    if (t) { tab = t.dataset.otab; render(); root.querySelector(".ofc-body").scrollTop = 0; return; }
     const b = e.target.closest("[data-oact]"); if (!b || b.disabled) return;
     const a = b.dataset.oact;
     if (a === "acct") { acctOpen = acctOpen === b.dataset.id ? null : b.dataset.id; return render(); }
     if (a === "night") { cur = +b.dataset.n; game = 1; return render(); }
     if (a === "game") { game = +b.dataset.g; return render(); }
     if (a === "save") return save();
+    if (a === "archOpen") return archEnter(+b.dataset.i);
+    if (a === "archExit") return archExit();
+    if (a === "lfinal" && canBase) { if (dirty) return onToast("Salvează întâi modificările."); const c = await typedFn("🏁 FINAL TURNEU", "Turneul se închide și se păstrează integral în 📚 Arhivă (seri, clasament, conturi, fond). După asta nu se mai modifică. Turneul nou îl pornești separat, cu 🔄 Turneu nou.", "FINAL", "🏁 Da, închide turneul"); if (!c) return; try { await liveCmd("liveFinal", { confirm: c }, "🏁 Turneul s-a încheiat și e salvat în arhivă."); } catch (err) { onToast(err.message); } return; }
+    if (a === "lnew" && canBase) { const c = await typedFn("🔄 Turneu nou", "Începe un turneu nou de la zero, cu aceleași nume (le poți schimba apoi). Turneul încheiat rămâne în 📚 Arhivă.", "NOU", "🔄 Da, turneu nou"); if (!c) return; try { await liveCmd("liveNew", { confirm: c }, "Turneu nou pornit."); cur = 1; game = 1; tab = "seara"; render(); } catch (err) { onToast(err.message); } return; }
     if (a === "discard") { if (remotePending) { setData(remotePending); remotePending = null; } dirty = false; return render(); }
+    if (a === "addNight" && canWrite) { state.seri = SERI() + 1; cur = state.seri; game = 1; changed(); return render(); }
     if (!canWrite) return;
     if (a === "lcopy") { const l = location.origin + b.dataset.l; if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(l).then(() => onToast("Link copiat."), () => onToast(l)); else onToast(l); return; }
     if (a === "print") return printFn && printFn(b.dataset.mode === "blank");
@@ -501,19 +539,19 @@ window.Official = (() => {
   }
 
   function open(payload, opts) {
-    canWrite = !!opts.canWrite; saveFn = opts.save; onToast = opts.toast || onToast; adminFn = opts.admin || null; confirmFn = opts.confirm || (async () => true); typedFn = opts.typed || (async () => null); printFn = opts.print || null;
+    canBase = !!opts.canWrite; canWrite = canBase; saveFn = opts.save; onToast = opts.toast || onToast; adminFn = opts.admin || null; confirmFn = opts.confirm || (async () => true); typedFn = opts.typed || (async () => null); printFn = opts.print || null;
     if (!dirty) setData(payload);
     if (!root) {
       root = document.createElement("div");
       root.className = "ofc";
       root.innerHTML = `<div class="ofc-head"><div class="ofc-title">🏆 POKER LIVE<div class="ofc-status"></div></div><button class="iconbtn ofc-home" data-ohome aria-label="Home">🏠</button><button class="iconbtn ofc-x" data-oclose aria-label="Închide">✕</button></div>
-        <div class="ofc-tabs"><button class="ofc-tab" data-otab="seara">♠ Seara</button><button class="ofc-tab" data-otab="clasament">♥ Clasament</button><button class="ofc-tab" data-otab="conturi">💰 Conturi</button><button class="ofc-tab" data-otab="bani">♦ Fond</button>${canWrite ? `<button class="ofc-tab" data-otab="jucatori">👥 Jucători</button>` : ""}</div>
+        <div class="ofc-tabs"><button class="ofc-tab" data-otab="seara">♠ Seara</button><button class="ofc-tab" data-otab="clasament">♥ Clasament</button><button class="ofc-tab" data-otab="conturi">💰 Conturi</button><button class="ofc-tab" data-otab="bani">♦ Fond</button>${canBase ? `<button class="ofc-tab" data-otab="jucatori">👥 Jucători</button>` : ""}</div>
         <div class="ofc-body"></div><div class="ofc-savebar" hidden></div>`;
       root.addEventListener("click", onClick); root.addEventListener("input", onInput); root.addEventListener("change", onChange); root.addEventListener("keydown", onKey);
       document.body.appendChild(root);
       tab = canWrite ? "seara" : "clasament";
       const l = lastNight(); cur = l || 1;
-      if (l && l < SERI && nightSummary(l).played === JOCURI) cur = l + 1;
+      if (l && l < SERI() && nightSummary(l).played === JOCURI) cur = l + 1;
     }
     render();
   }
@@ -530,6 +568,7 @@ window.Official = (() => {
   }
   // date noi venite de pe server (gazda a salvat)
   function update(payload) {
+    if (arch) { arch.keep.pending = payload; return; }
     if (dirty) { remotePending = payload; if (root) renderSaveBar(); return; }
     setData(payload);
     if (root) render();
