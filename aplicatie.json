@@ -1,5 +1,5 @@
 {
- "savedAt": 1795798914634,
+ "savedAt": 1798574888733,
  "data": {
   "roster": [
    "ANDREI",
@@ -23,6 +23,225 @@
    "players": [],
    "games": [],
    "finals": []
+  },
+  "people": {
+   "ANDREI": {
+    "kind": "member",
+    "access": {
+     "tournament": true,
+     "simple": true,
+     "friends": false
+    },
+    "blocked": false,
+    "tblock": {},
+    "note": "",
+    "devices": [],
+    "ver": 0
+   },
+   "ANDU": {
+    "kind": "member",
+    "access": {
+     "tournament": true,
+     "simple": true,
+     "friends": false
+    },
+    "blocked": false,
+    "tblock": {},
+    "note": "",
+    "devices": [],
+    "ver": 0
+   },
+   "CHINEZU": {
+    "kind": "member",
+    "access": {
+     "live": true,
+     "tournament": true,
+     "simple": true,
+     "friends": true
+    },
+    "blocked": false,
+    "tblock": {},
+    "note": "",
+    "devices": [],
+    "ver": 0
+   },
+   "KOSTICA": {
+    "kind": "member",
+    "access": {
+     "tournament": true,
+     "simple": true,
+     "friends": false
+    },
+    "blocked": false,
+    "tblock": {},
+    "note": "",
+    "devices": [],
+    "ver": 0
+   },
+   "MARIUS B": {
+    "kind": "member",
+    "access": {
+     "tournament": true,
+     "simple": true,
+     "friends": false
+    },
+    "blocked": false,
+    "tblock": {},
+    "note": "",
+    "devices": [],
+    "ver": 0
+   },
+   "MARIUS PDM": {
+    "kind": "member",
+    "access": {
+     "tournament": true,
+     "simple": true,
+     "friends": false
+    },
+    "blocked": false,
+    "tblock": {},
+    "note": "",
+    "devices": [],
+    "ver": 0
+   },
+   "MIRCEA": {
+    "kind": "member",
+    "access": {
+     "tournament": true,
+     "simple": true,
+     "friends": false
+    },
+    "blocked": false,
+    "tblock": {},
+    "note": "",
+    "devices": [],
+    "ver": 0
+   },
+   "REMUS": {
+    "kind": "member",
+    "access": {
+     "tournament": true,
+     "simple": true,
+     "friends": false
+    },
+    "blocked": false,
+    "tblock": {},
+    "note": "",
+    "devices": [],
+    "ver": 0
+   }
+  },
+  "dver": {},
+  "alias": {},
+  "tset": {},
+  "ledger": {
+   "POKER8": {
+    "fee": 0,
+    "games": [],
+    "history": [],
+    "since": 1798574806293
+   },
+   "SIMPLE": {
+    "fee": 0,
+    "games": [],
+    "history": [],
+    "since": 1798574806293
+   },
+   "FRIENDS": {
+    "fee": 0,
+    "games": [],
+    "history": [],
+    "since": 1798574806293
+   }
+  },
+  "mini": {
+   "cur": {
+    "at": 1798574806293,
+    "miza": 50,
+    "players": [
+     {
+      "name": "ANDREI",
+      "on": true
+     },
+     {
+      "name": "ANDU",
+      "on": true
+     },
+     {
+      "name": "CHINEZU",
+      "on": true
+     },
+     {
+      "name": "KOSTICA",
+      "on": true
+     },
+     {
+      "name": "MARIUS B",
+      "on": true
+     },
+     {
+      "name": "MARIUS PDM",
+      "on": true
+     },
+     {
+      "name": "MIRCEA",
+      "on": true
+     },
+     {
+      "name": "REMUS",
+      "on": true
+     }
+    ],
+    "games": [
+     {
+      "pres": {},
+      "pts": {},
+      "w1": null,
+      "w2": null,
+      "fond": null
+     },
+     {
+      "pres": {},
+      "pts": {},
+      "w1": null,
+      "w2": null,
+      "fond": null
+     },
+     {
+      "pres": {},
+      "pts": {},
+      "w1": null,
+      "w2": null,
+      "fond": null
+     },
+     {
+      "pres": {},
+      "pts": {},
+      "w1": null,
+      "w2": null,
+      "fond": null
+     },
+     {
+      "pres": {},
+      "pts": {},
+      "w1": null,
+      "w2": null,
+      "fond": null
+     }
+    ]
+   },
+   "archive": []
+  },
+  "timer": {
+   "step": 500,
+   "min": 6,
+   "level": 3,
+   "leftMs": 360000,
+   "running": true,
+   "endsAt": 1798575247232,
+   "alarm": false,
+   "pre5": false,
+   "lastPush": 0
   }
  }
 }
