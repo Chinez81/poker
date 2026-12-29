@@ -67,8 +67,8 @@ window.Mini = (() => {
     root.querySelectorAll(".ofc-tab").forEach(b => b.classList.toggle("on", b.dataset.mtab === tab));
     root.querySelector(".ofc-status").innerHTML = saving ? "Se salvează…" : dirty ? `<span class="red">Ai modificări nesalvate</span>` : savedAt ? `Salvat ✓ ${fmtTime(savedAt)}` : "";
     const body = root.querySelector(".ofc-body"), y = body.scrollTop;
-    if (tab === "part" && (!canBase || arch)) tab = "clasament";
-    body.innerHTML = banner() + (tab === "jocuri" ? viewGames() : tab === "clasament" ? viewStandings() : tab === "conturi" ? viewAccounts() : viewPart());
+    if ((tab === "part" || tab === "tour") && (!canBase || arch)) tab = "clasament";
+    body.innerHTML = banner() + (tab === "jocuri" ? viewGames() : tab === "clasament" ? viewStandings() : tab === "conturi" ? viewAccounts() : tab === "tour" ? viewTour() : viewPart());
     body.scrollTop = y;
     const bar = root.querySelector(".ofc-savebar");
     bar.hidden = !(canWrite && (dirty || saving));
@@ -77,7 +77,7 @@ window.Mini = (() => {
   }
   function banner() {
     if (arch) return `<div class="arch-banner">📚 <b>ARHIVĂ</b> · mini turneu încheiat pe ${fmtTime(arch.at)}<button class="btn small" data-mact="archExit">↩ Înapoi la mini turneul curent</button></div>`;
-    if (data.finished) return `<div class="arch-banner fin">🏁 <b>MINI TURNEU ÎNCHEIAT</b> pe ${fmtTime(data.finished.at)}${canBase ? `<br><span class="hint">Pentru unul nou: tabul 👥 Participanți → 🔄 Mini turneu nou.</span>` : ""}</div>`;
+    if (data.finished) return `<div class="arch-banner fin">🏁 <b>MINI TURNEU ÎNCHEIAT</b> pe ${fmtTime(data.finished.at)}${canBase ? `<br><span class="hint">Pentru unul nou: tabul 🏁 Mini turneu → 🔄 Mini turneu nou.</span>` : ""}</div>`;
     return canWrite ? "" : `<div class="ofc-ro">Vezi MINI TURNEUL LIVE. Doar organizatorul îl completează.</div>`;
   }
   function viewGames() {
@@ -147,7 +147,7 @@ window.Mini = (() => {
   }
   const waHref = (n, l) => "https://wa.me/?text=" + encodeURIComponent(`Salut ${n}! Linkul tău pentru POKER KY (MINI TURNEU LIVE): ${location.origin}${l}`);
   function viewPart() {
-    if (data.finished) return `<section class="panel"><h2>🔄 Mini turneu nou</h2><button class="btn primary wide" data-mact="new">🔄 Mini turneu nou</button><p class="hint">Pornește un mini turneu nou: apar toți jucătorii din POKER LIVE, bifați. Cel încheiat rămâne în 📚 Arhivă (în Clasament).</p></section>`;
+    if (data.finished) return `<section class="panel"><p class="hint">Mini turneul e încheiat. Pornește unul nou din tabul <b>🏁 Mini turneu</b>.</p></section>`;
     let h = `<section class="panel"><h2>➕ Adaugă participant</h2><div class="share"><input class="t" id="mAdd" maxlength="18" placeholder="Numele" autocapitalize="characters" style="flex:1;min-width:0"><button class="btn primary" data-mact="add">Adaugă</button></div>
       <p class="hint">Un nume nou primește link (WhatsApp) care merge doar pe telefonul lui, după ce îl aprobi. Cei din aplicație văd deja mini turneul.</p></section>`;
     h += `<section class="panel"><h2>👥 Participanți<span class="aside">${data.players.filter(x => x.on).length} bifați</span></h2><div class="plist">`;
@@ -158,10 +158,16 @@ window.Mini = (() => {
         ${l.guest ? `${l.blocked ? `<button class="btn small primary" data-mact="unblock" data-n="${esc(x.name)}">🔓 Deblochează</button>` : `<button class="btn small" data-mact="block" data-n="${esc(x.name)}">🔒 Blochează</button>`}<button class="btn small red" data-mact="del" data-n="${esc(x.name)}">🗑 Șterge</button>` : ""}</div>` : ""}</div>`;
     });
     h += `</div><p class="hint">Debifat = nu participă la mini turneul acesta (dacă a jucat deja, rămâne în clasament cu ce a jucat). 🗑 Șterge = nu mai are acces la aplicație; linkul nu mai merge.</p></section>`;
-    h += `<section class="panel"><h2>🏁 Final mini turneu</h2><button class="btn red wide" data-mact="final">🏁 FINAL MINI TURNEU</button><p class="hint">Îl închide și îl păstrează integral în 📚 Arhivă. Apoi pornești altul cu 🔄 Mini turneu nou.</p></section>`;
     return h;
   }
 
+  function viewTour() {
+    let h = data.finished
+      ? `<section class="panel"><h2>🔄 Mini turneu nou</h2><button class="btn primary wide" data-mact="new">🔄 MINI TURNEU NOU</button><p class="hint">Pornește un mini turneu nou: apar toți jucătorii din POKER LIVE, bifați. Cel încheiat rămâne în 📚 Arhivă.</p></section>`
+      : `<section class="panel"><h2>🏁 Final mini turneu</h2><button class="btn red wide" data-mact="final">🏁 FINAL MINI TURNEU</button><p class="hint">Închide mini turneul și îl păstrează integral în 📚 Arhivă. După FINAL apare aici butonul 🔄 Mini turneu nou.</p></section>`;
+    h += `<section class="panel"><h2>📚 Arhivă mini turnee<span class="aside">${archive.length}</span></h2>${archive.length ? `<div class="plist">${archive.slice().reverse().map((a, k) => { const i = archive.length - 1 - k; return `<button class="acctrow" data-mact="archOpen" data-i="${i}"><span class="nm">🎲 Mini turneu</span><span class="muted">încheiat ${fmtTime(a.finished && a.finished.at || a.at)} · ${(a.games || []).length} jocuri</span><b>📂 Deschide</b></button>`; }).join("")}</div>` : `<p class="hint">Arhiva e goală. Mini turneele apar aici (și în ♥ Clasament, pentru toți) după 🏁 FINAL.</p>`}</section>`;
+    return h;
+  }
   // ---------- acțiuni ----------
   function changed() { dirty = true; root.querySelector(".ofc-status").innerHTML = `<span class="red">Ai modificări nesalvate</span>`; const bar = root.querySelector(".ofc-savebar"); if (bar.hidden) render(); }
   async function save() {
@@ -218,7 +224,7 @@ window.Mini = (() => {
     if (!root) {
       root = document.createElement("div"); root.className = "ofc mini";
       root.innerHTML = `<div class="ofc-head"><div class="ofc-title">🎲 MINI TURNEU LIVE<div class="ofc-status"></div></div><button class="iconbtn" data-mhome aria-label="Home">🏠</button><button class="iconbtn" data-mclose aria-label="Închide">✕</button></div>
-        <div class="ofc-tabs"><button class="ofc-tab" data-mtab="jocuri">🎮 Jocuri</button><button class="ofc-tab" data-mtab="clasament">♥ Clasament</button><button class="ofc-tab" data-mtab="conturi">💰 Conturi</button>${canBase ? `<button class="ofc-tab" data-mtab="part">👥 Participanți</button>` : ""}</div>
+        <div class="ofc-tabs"><button class="ofc-tab" data-mtab="jocuri">🎮 Jocuri</button><button class="ofc-tab" data-mtab="clasament">♥ Clasament</button><button class="ofc-tab" data-mtab="conturi">💰 Conturi</button>${canBase ? `<button class="ofc-tab" data-mtab="part">👥 Participanți</button><button class="ofc-tab tmtab" data-mtab="tour">🏁 Mini turneu</button>` : ""}</div>
         <div class="ofc-body"></div><div class="ofc-savebar" hidden></div>`;
       root.addEventListener("click", onClick); root.addEventListener("input", onInput);
       document.body.appendChild(root);

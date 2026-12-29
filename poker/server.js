@@ -509,7 +509,7 @@ async function api(req, res, url) {
     const d = body.data;
     if (!d || typeof d !== "object" || typeof d.nights !== "object" || JSON.stringify(d).length > 400000) return json(res, 400, { error: "Date invalide." });
     try {
-      if (OFFICIAL.data.finished) return json(res, 400, { error: "Turneul e încheiat (🏁 FINAL TURNEU). Pentru unul nou: 👥 Jucători → 🔄 Turneu nou." });
+      if (OFFICIAL.data.finished) return json(res, 400, { error: "Turneul e încheiat (🏁 FINAL TURNEU). Pentru unul nou: 🏁 Turneu → 🔄 Turneu nou." });
       const data = Object.assign({}, OFFICIAL.data, { nights: d.nights });
       if (Number(d.seri) >= 20 && Number(d.seri) <= 60) data.seri = Math.round(Number(d.seri));
       // deblocare: perioada de blocare se închide azi (serile lipsă au primit deja varianta aleasă)
@@ -536,7 +536,7 @@ async function api(req, res, url) {
     let body; try { body = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
     if (!isMainHost(verify(body.token))) return json(res, 403, { error: "Doar organizatorul poate modifica MINI TURNEUL." });
     const c = A().mini.cur, d = body.data;
-    if (c.finished) return json(res, 400, { error: "Mini turneul e încheiat. Pornește unul nou: 👥 Participanți → 🔄 Mini turneu nou." });
+    if (c.finished) return json(res, 400, { error: "Mini turneul e încheiat. Pornește unul nou: 🏁 Mini turneu → 🔄 Mini turneu nou." });
     if (!d || !Array.isArray(d.games) || !Array.isArray(d.players) || JSON.stringify(d).length > 300000) return json(res, 400, { error: "Date invalide." });
     const num = v => v === null || v === "" || v === undefined ? null : (Number.isFinite(Number(v)) ? Math.round(Number(v)) : null);
     c.miza = Math.max(0, num(d.miza) || 0);

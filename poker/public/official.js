@@ -118,8 +118,8 @@ window.Official = (() => {
     root.querySelectorAll(".ofc-tab").forEach(b => b.classList.toggle("on", b.dataset.otab === tab));
     const body = root.querySelector(".ofc-body");
     const y = body.scrollTop;
-    if (tab === "jucatori" && (!canBase || arch)) tab = "clasament";
-    body.innerHTML = bannerHtml() + (tab === "seara" ? viewNight() : tab === "clasament" ? viewStandings() : tab === "jucatori" ? viewPlayers() : tab === "conturi" ? viewAccounts() : viewMoney());
+    if ((tab === "jucatori" || tab === "turneu") && (!canBase || arch)) tab = "clasament";
+    body.innerHTML = bannerHtml() + (tab === "seara" ? viewNight() : tab === "clasament" ? viewStandings() : tab === "jucatori" ? viewPlayers() : tab === "turneu" ? viewTour() : tab === "conturi" ? viewAccounts() : viewMoney());
     body.scrollTop = y;
     renderSaveBar();
     const on = body.querySelector(".nchip.on"); if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
@@ -127,7 +127,7 @@ window.Official = (() => {
   // banner: turneu din arhivă / turneu încheiat
   function bannerHtml() {
     if (arch) return `<div class="arch-banner">📚 <b>ARHIVĂ</b> · turneu încheiat pe ${fmtTime(arch.at)}${arch.win ? ` · 🏆 ${esc(arch.win)}` : ""}<button class="btn small" data-oact="archExit">↩ Înapoi la turneul curent</button></div>`;
-    if (state.finished) { const w = winner(); return `<div class="arch-banner fin">🏁 <b>TURNEU ÎNCHEIAT</b> pe ${fmtTime(state.finished.at)}${w ? ` · 🏆 câștigător: <b>${esc(w)}</b>` : ""}${canBase ? `<br><span class="hint">Pentru un turneu nou: tabul 👥 Jucători → 🔄 Turneu nou.</span>` : ""}</div>`; }
+    if (state.finished) { const w = winner(); return `<div class="arch-banner fin">🏁 <b>TURNEU ÎNCHEIAT</b> pe ${fmtTime(state.finished.at)}${w ? ` · 🏆 câștigător: <b>${esc(w)}</b>` : ""}${canBase ? `<br><span class="hint">Pentru un turneu nou: tabul 🏁 Turneu → 🔄 Turneu nou.</span>` : ""}</div>`; }
     return "";
   }
   function winner() { const l = lastNight(); if (!l) return ""; const rk = ranks(generalUpTo(l)); return rk.ids[0] ? nameOf(rk.ids[0]) : ""; }
@@ -387,7 +387,7 @@ window.Official = (() => {
   // ---------- 👥 Jucătorii POKER LIVE (doar gazda) ----------
   const waHref = (n, l) => "https://wa.me/?text=" + encodeURIComponent(`Salut ${n}! Linkul tău pentru POKER KY (POKER LIVE): ${location.origin}${l}`);
   function viewPlayers() {
-    if (state.finished) return `<section class="panel"><h2>🔄 Turneu nou</h2><button class="btn primary wide" data-oact="lnew">🔄 Turneu nou</button><p class="hint">Pornește un turneu nou de la zero, cu aceleași nume. După pornire poți scoate, adăuga sau înlocui jucători aici.</p></section>`;
+    if (state.finished) return `<section class="panel"><p class="hint">Turneul e încheiat. Pornește unul nou din tabul <b>🏁 Turneu</b>; apoi poți scoate, adăuga sau înlocui jucători aici.</p></section>`;
     if (!liveInfo) { loadLive(); return `<p class="hint">Se încarcă…</p>`; }
     let h = `<section class="panel"><h2>➕ Adaugă un nume</h2><div class="share"><input class="t" id="ofcAdd" maxlength="18" placeholder="Numele jucătorului" autocapitalize="characters" style="flex:1;min-width:0"><button class="btn primary" data-oact="ladd">Adaugă</button></div>
       <p class="hint">Apare imediat în clasament și pe foaia de tipărit și primește link (WhatsApp) ca să vadă POKER LIVE. Accesul la mese i-l dai din 👑 Meniu gazdă → fișa lui.</p></section>`;
@@ -401,11 +401,19 @@ window.Official = (() => {
     });
     h += `</div><p class="hint">🔒 Blochează = rămâne în clasament până la final; în serile în care lipsește apare BLOCAT. La 🔓 Deblochează alegi pentru fiecare seară lipsă: blocat sau absent, cu sau fără penalizare. ➖ Scoate = dispare cu tot punctajul (nu face asta în timpul turneului: folosește blocarea).</p></section>`;
     h += `<section class="panel"><h2>🖨️ Foaia de punctaj</h2><div class="share"><button class="btn" data-oact="print" data-mode="full">🖨️ Foaia serii (cu totaluri)</button><button class="btn" data-oact="print" data-mode="blank">🖨️ Foaie goală</button></div><p class="hint">Jucătorii activi (fără cei blocați), în ordine alfabetică.</p></section>`;
-    h += `<section class="panel"><h2>🏁 Final turneu</h2><button class="btn red wide" data-oact="lfinal">🏁 FINAL TURNEU</button><p class="hint">Închide turneul și îl păstrează integral în 📚 Arhivă (în Clasament). Apoi pornești turneul nou cu 🔄 Turneu nou.</p></section>`;
+
     return h;
   }
   async function loadLive() { if (!adminFn || loadLive.busy) return; loadLive.busy = true; try { const r = await adminFn("state"); liveInfo = r.state.live; } catch (e) { onToast(e.message); } loadLive.busy = false; if (root && tab === "jucatori") render(); }
   async function liveCmd(cmd, body, msg) { const r = await adminFn(cmd, body); if (r.state) liveInfo = r.state.live; if (msg) onToast(msg); render(); return r; }
+  // 🏁 Turneu: FINAL, Turneu nou, Arhivă (doar gazda)
+  function viewTour() {
+    let h = state.finished
+      ? `<section class="panel"><h2>🔄 Turneu nou</h2><button class="btn primary wide" data-oact="lnew">🔄 TURNEU NOU</button><p class="hint">Pornește un turneu nou de la zero, cu aceleași nume (le schimbi apoi din 👥 Jucători). Turneul încheiat rămâne în 📚 Arhivă.</p></section>`
+      : `<section class="panel"><h2>🏁 Final turneu</h2><button class="btn red wide" data-oact="lfinal">🏁 FINAL TURNEU</button><p class="hint">Închide turneul de acum și îl păstrează integral în 📚 Arhivă (seri, clasament, conturi, fond). După FINAL apare aici butonul 🔄 Turneu nou.</p></section>`;
+    const ar = archiveHtml();
+    return h + (ar || `<section class="panel"><h2>📚 Arhivă turnee</h2><p class="hint">Arhiva e goală. Turneele apar aici (și în ♥ Clasament, pentru toți) după 🏁 FINAL TURNEU.</p></section>`);
+  }
   // fereastra de deblocare: pentru fiecare seară lipsă, una din cele 4 variante
   function unblockWindow(id) {
     const m = (state.meta || {})[id] || {}, iv = (m.off || []).find(x => !x[1]), from = iv ? iv[0] : "";
@@ -545,7 +553,7 @@ window.Official = (() => {
       root = document.createElement("div");
       root.className = "ofc";
       root.innerHTML = `<div class="ofc-head"><div class="ofc-title">🏆 POKER LIVE<div class="ofc-status"></div></div><button class="iconbtn ofc-home" data-ohome aria-label="Home">🏠</button><button class="iconbtn ofc-x" data-oclose aria-label="Închide">✕</button></div>
-        <div class="ofc-tabs"><button class="ofc-tab" data-otab="seara">♠ Seara</button><button class="ofc-tab" data-otab="clasament">♥ Clasament</button><button class="ofc-tab" data-otab="conturi">💰 Conturi</button><button class="ofc-tab" data-otab="bani">♦ Fond</button>${canBase ? `<button class="ofc-tab" data-otab="jucatori">👥 Jucători</button>` : ""}</div>
+        <div class="ofc-tabs"><button class="ofc-tab" data-otab="seara">♠ Seara</button><button class="ofc-tab" data-otab="clasament">♥ Clasament</button><button class="ofc-tab" data-otab="conturi">💰 Conturi</button><button class="ofc-tab" data-otab="bani">♦ Fond</button>${canBase ? `<button class="ofc-tab" data-otab="jucatori">👥 Jucători</button><button class="ofc-tab tmtab" data-otab="turneu">🏁 Turneu</button>` : ""}</div>
         <div class="ofc-body"></div><div class="ofc-savebar" hidden></div>`;
       root.addEventListener("click", onClick); root.addEventListener("input", onInput); root.addEventListener("change", onChange); root.addEventListener("keydown", onKey);
       document.body.appendChild(root);
