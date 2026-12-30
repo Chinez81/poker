@@ -1,5 +1,5 @@
 {
- "savedAt": 1798649298237,
+ "savedAt": 1798652222136,
  "data": {
   "players": [
    "ANDREI",
@@ -773,7 +773,10 @@
     "paid": {},
     "pts": {
      "g1": {
-      "ANDU": 1
+      "ANDU": 1,
+      "MARIUS PDM": 2,
+      "MIRCEA": 3,
+      "MARIUS B": 4
      }
     },
     "note": "",
