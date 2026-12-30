@@ -1,5 +1,5 @@
 {
- "savedAt": 1798320566872,
+ "savedAt": 1798629301888,
  "data": {
   "players": [
    "ANDREI",
@@ -719,12 +719,12 @@
     "paid": {},
     "pts": {
      "g1": {
-      "MIRCEA": 3,
-      "KOSTICA": 4,
-      "ANDREI": 5,
       "ANDU": 8,
-      "CHINEZU": 7,
-      "MARIUS B": 6
+      "ANDREI": 7,
+      "CHINEZU": 3,
+      "KOSTICA": 5,
+      "MARIUS B": 4,
+      "MIRCEA": 6
      },
      "g2": {
       "ANDU": 7,
