@@ -1,5 +1,5 @@
 {
- "savedAt": 1798629453638,
+ "savedAt": 1798648696338,
  "data": {
   "players": [
    "ANDREI",
@@ -656,7 +656,9 @@
     "absent": {
      "KOSTICA": true
     },
-    "paid": {},
+    "paid": {
+     "KOSTICA": "2026-12-30"
+    },
     "pts": {
      "g1": {
       "MIRCEA": 2,
@@ -716,7 +718,9 @@
      "MARIUS PDM": true,
      "REMUS": true
     },
-    "paid": {},
+    "paid": {
+     "REMUS": "2026-12-30"
+    },
     "pts": {
      "g1": {
       "ANDU": 8,
@@ -759,6 +763,15 @@
       "MARIUS B": 8
      }
     },
+    "note": "",
+    "blk": {},
+    "pen": {}
+   },
+   "s14": {
+    "date": "2026-12-30",
+    "absent": {},
+    "paid": {},
+    "pts": {},
     "note": "",
     "blk": {},
     "pen": {}
