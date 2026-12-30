@@ -1,5 +1,5 @@
 {
- "savedAt": 1798613698844,
+ "savedAt": 1798613708979,
  "data": {
   "roster": [
    "ANDREI",
@@ -235,13 +235,13 @@
   "timer": {
    "step": 1000,
    "min": 6,
-   "level": 0,
-   "leftMs": 0,
-   "running": false,
-   "endsAt": 1798613697071,
-   "alarm": true,
-   "pre5": true,
-   "lastPush": 1798613697344
+   "level": 1,
+   "leftMs": 360000,
+   "running": true,
+   "endsAt": 1798614067479,
+   "alarm": false,
+   "pre5": false,
+   "lastPush": 0
   }
  }
 }
