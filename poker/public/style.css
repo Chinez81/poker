@@ -846,3 +846,4 @@ p.ok { color: var(--ok); font-weight: 700; margin: 8px 0 0; }
 .mmoney label { min-width: 0; }
 .mmoney input.t, .mmoney input { width: 100% !important; min-width: 0 !important; max-width: none; box-sizing: border-box; }
 .mini .ofc-body { padding-bottom: 110px; }
+.tmr button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; } .tm-test { font-size: 15px !important; }

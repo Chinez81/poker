@@ -552,6 +552,16 @@ async function api(req, res, url) {
     return json(res, 200, { ok: true, savedAt: APPDATA.savedAt, storage: APPDATA.storage });
   }
   // ⏱ TIMER: îl văd toți cei cu POKER LIVE sau MINI TURNEU; comenzile le dă cine „ține ceasul”
+  // butoanele din notificare (⏭ NEXT / ⏹ Oprește), apăsate de pe ecranul telefonului
+  if (req.method === "POST" && route === "timerAct") {
+    let body; try { body = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
+    const d = timerActCheck(body.t), t = timerState();
+    if (!d) return json(res, 403, { error: "Butonul nu mai este valabil." });
+    if (d.h !== timerHolder()) return json(res, 409, { error: "Ceasul îl ține acum altcineva." });
+    const op = body.op === "stop" ? "stop" : "next";
+    if (op === "next" && d.s !== (t.seq || 0)) return json(res, 200, { ok: true, already: true }); // NEXT deja apăsat pentru alarma asta
+    try { return json(res, 200, { ok: true, timer: timerCmd(op, {}, Date.now(), d.h) }); } catch (e) { return json(res, 400, { error: e.message }); }
+  }
   if (req.method === "POST" && route === "timer") {
     let body; try { body = await readBody(req); } catch (e) { return json(res, 400, { error: e.message }); }
     const d = verify(body.token);
@@ -1244,8 +1254,19 @@ function timerSave() { clearTimeout(timerSaveT); timerSaveT = setTimeout(saveApp
 function timerStartLevel(t, lvl, now) {
   t.level = Math.min(TIMER_FREE, Math.max(0, lvl));
   t.running = true; t.endsAt = now + t.min * 60000; t.leftMs = t.min * 60000;
-  t.alarm = false; t.pre5 = false; t.lastPush = 0;
+  t.alarm = false; t.pre5 = false; t.lastPush = 0; t.seq = (t.seq || 0) + 1;
 }
+// butoanele ⏭ NEXT / ⏹ Oprește din notificare: un bilet semnat, valabil doar pentru alarma respectivă
+function timerActToken(t, holder) {
+  const body = Buffer.from(JSON.stringify({ h: holder, s: t.seq || 0, e: Date.now() + 15 * 60000 })).toString("base64url");
+  return body + "." + crypto.createHmac("sha256", SECRET).update("timer:" + body).digest("hex").slice(0, 24);
+}
+function timerActCheck(tok) {
+  const [body, sig] = String(tok || "").split(".");
+  if (!body || !sig || crypto.createHmac("sha256", SECRET).update("timer:" + body).digest("hex").slice(0, 24) !== sig) return null;
+  try { const d = JSON.parse(Buffer.from(body, "base64url").toString()); return d.e > Date.now() ? d : null; } catch (_) { return null; }
+}
+const TIMER_ACTIONS = [{ action: "next", title: "⏭ NEXT" }, { action: "stop", title: "⏹ Oprește" }];
 function timerCmd(op, body, now, who) {
   const t = timerState();
   who = canon(who || PRESET.host);
@@ -1254,6 +1275,10 @@ function timerCmd(op, body, now, who) {
   switch (op) {
     case "get": break;
     case "hold": t.holder = who; break; // bifa se mută la cine a apăsat
+    case "test": { // 🔔 test: o notificare peste 10 secunde, pe telefonul celui care a apăsat
+      setTimeout(() => pushTo(who, { title: "🔔 Test notificare POKER KY", body: "Notificarea a ajuns. Dacă ai văzut-o pe ecranul stins, alarmele timerului vor apărea la fel.", tag: "timer-test-" + Date.now(), url: "/", timer: true }), 10000);
+      return Object.assign(timerView(), { test: true });
+    }
     case "stop": { // ⏹ OPREȘTE CEASUL: oricine; ceasul rămâne la nivelul la care era
       if (t.running) t.leftMs = Math.max(0, t.endsAt - now);
       t.running = false; t.alarm = false; t.pre5 = false;
@@ -1285,7 +1310,7 @@ setInterval(() => {
   const t = A().timer; if (!t || (!t.running && !t.alarm)) return;
   const now = Date.now();
   if (t.running && !t.pre5 && t.endsAt - now <= 5000 && t.endsAt - now > 0) {
-    t.pre5 = true; pushTo(timerHolder(), { title: "⏱ Mai sunt 5 secunde", body: timerLabel(t), tag: "timer-" + now, url: "/", timer: true });
+    t.pre5 = true; pushTo(timerHolder(), { title: "⏱ Mai sunt 5 secunde", body: timerLabel(t), tag: "timer-" + now, url: "/", timer: true, actions: TIMER_ACTIONS, act: timerActToken(t, timerHolder()) });
   }
   if (t.running && now >= t.endsAt) {
     t.running = false; t.leftMs = 0; t.alarm = true; t.lastPush = 0; timerSave(); broadcastTimer();
@@ -1293,7 +1318,7 @@ setInterval(() => {
   if (t.alarm && now - (t.lastPush || 0) >= 3000) {
     t.lastPush = now;
     const nx = t.level >= TIMER_FREE ? "Apasă NEXT ca să-l pornești din nou." : t.level + 1 >= TIMER_FREE ? "Apasă NEXT: urmează ceasul liber." : `Apasă NEXT: urmează ${fmtN(timerBlinds(t, t.level + 1)[0])} / ${fmtN(timerBlinds(t, t.level + 1)[1])}.`;
-    pushTo(timerHolder(), { title: "⏰ TIMPUL A EXPIRAT!", body: `${timerLabel(t)}. ${nx}`, tag: "timer-" + now, url: "/", timer: true });
+    pushTo(timerHolder(), { title: "⏰ TIMPUL A EXPIRAT!", body: `${timerLabel(t)}. ${nx}`, tag: "timer-" + now, url: "/", timer: true, actions: TIMER_ACTIONS, act: timerActToken(t, timerHolder()) });
   }
 }, 500);
 // Render (plan gratuit) oprește serverul după 15 minute fără vizite: cât timp merge timerul, îl ținem treaz

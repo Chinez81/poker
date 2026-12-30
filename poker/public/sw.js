@@ -25,13 +25,25 @@ self.addEventListener("push", event => {
       icon: "/icon-192.png",
       badge: "/icon-192.png",
       vibrate: urgent ? [400, 100, 400, 100, 400, 100, 400] : [250, 100, 250],
-      data: { url: msg.url || "/" },
+      actions: Array.isArray(msg.actions) ? msg.actions.slice(0, 2) : undefined, // ⏭ NEXT / ⏹ Oprește (Android)
+      data: { url: msg.url || "/", act: msg.act || null },
     });
   })());
 });
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
+  // butoanele timerului: comanda pleacă direct, fără să deschidă aplicația
+  const d = event.notification.data || {};
+  if ((event.action === "next" || event.action === "stop") && d.act) {
+    event.waitUntil((async () => {
+      try {
+        await fetch("/api/timerAct", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: d.act, op: event.action }) });
+        (await self.registration.getNotifications()).forEach(n => { if (String(n.tag || "").startsWith("timer")) n.close(); });
+      } catch (_) {}
+    })());
+    return;
+  }
   const url = (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

@@ -51,8 +51,11 @@ window.PokerTimer = (() => {
   const alarmNow = () => !!st && (st.alarm || localAlarm);
   const isHolder = () => !!st && !!meFn() && st.holder === meFn();
   const ringNow = () => alarmNow() && isHolder();
-  function update(v) {
+  // comenzile pleacă pe rând; ecranul se schimbă imediat (fără să aștepte serverul)
+  let q = Promise.resolve(), inflight = 0, stash = null, lastHtml = "";
+  function update(v, fromCmd) {
     if (!v) return;
+    if (inflight > 0 && !fromCmd) { stash = v; return; } // o comandă e pe drum: nu stricăm ce s-a schimbat deja pe ecran
     st = v; off = v.serverNow - Date.now(); localAlarm = false;
     const a = ringNow(); // sună doar la cine ține ceasul
     if (a && !lastAlarm) { alarmOn(); if (!root) open(); }
@@ -61,10 +64,38 @@ window.PokerTimer = (() => {
     lastAlarm = a;
     if (root) draw();
   }
-  async function refresh() { try { const r = await api("get"); update(r.timer); } catch (_) {} }
-  async function cmd(op, extra) {
+  async function refresh() { try { const r = await api("get"); update(r.timer, inflight > 0); } catch (_) {} }
+  const lvlBlinds = l => l >= 30 ? null : [st.step * (l + 1), st.step * 2 * (l + 1)];
+  function optimistic(op, extra) {
+    if (!st) return;
+    const now = Date.now() + off, full = st.min * 60000;
+    const startLvl = l => { st.level = Math.max(0, Math.min(30, l)); st.free = st.level >= 30; st.running = true; st.endsAt = now + full; st.leftMs = full; st.alarm = false; localAlarm = false; };
+    switch (op) {
+      case "start": if (!st.running && !st.alarm) { st.running = true; st.endsAt = now + (st.leftMs || full); } break;
+      case "pause": if (st.running) { st.leftMs = Math.max(0, st.endsAt - now); st.running = false; } break;
+      case "next": startLvl(st.level >= 30 ? 30 : st.level + 1); break;
+      case "prev": startLvl(st.level - 1); break;
+      case "fwd": startLvl(st.level + 1); break;
+      case "reset": startLvl(st.level); break;
+      case "free": startLvl(30); break;
+      case "stop": if (st.running) st.leftMs = Math.max(0, st.endsAt - now); st.running = false; st.alarm = false; localAlarm = false; if (!(st.leftMs > 0)) st.leftMs = full; break;
+      case "newgame": st.level = 0; st.free = false; st.running = false; st.alarm = false; localAlarm = false; st.leftMs = full; break;
+      case "hold": st.holder = meFn(); break;
+      case "cfg":
+        if (extra.step) st.step = extra.step;
+        if (extra.min) { st.min = extra.min; if (!st.running && !st.alarm) st.leftMs = extra.min * 60000; }
+        break;
+    }
+    st.blinds = lvlBlinds(st.level); st.next = st.level >= 30 ? null : st.level + 1 >= 30 ? "free" : lvlBlinds(st.level + 1);
+    const a = ringNow(); if (!a && lastAlarm) { alarmOff(); lastAlarm = false; }
+    draw();
+  }
+  function cmd(op, extra) {
     unlockAudio();
-    try { const r = await api(op, extra); update(r.timer); } catch (e) { toast(e.message); }
+    optimistic(op, extra || {});
+    inflight++;
+    q = q.then(() => api(op, extra)).then(r => { inflight--; if (inflight === 0) { stash = null; update(r.timer, true); } })
+      .catch(e => { inflight--; toast(e.message); if (inflight === 0) { stash = null; refresh(); } });
   }
 
   // ---------- desenul ----------
@@ -76,11 +107,11 @@ window.PokerTimer = (() => {
     const holderBar = mine ? `<div class="tm-holder me">🔔 Tu ții ceasul: alarma sună la tine</div>`
       : `<div class="tm-holder">🔔 Ceasul îl ține: <b>${esc(st.holder)}</b></div><button class="tm-hold" data-op="hold">🔔 Eu țin ceasul (să sune la mine)</button>`;
     const stopBtn = `<button class="tm-stop" data-stop>⏹ OPREȘTE CEASUL</button>`;
-    root.querySelector(".tm-body").innerHTML = `
+    const html = `
       ${holderBar}
       <div class="tm-lvl">${free ? "⏱ CEAS LIBER" : `NIVELUL ${st.level + 1} <small>din 30</small>`}</div>
       <div class="tm-blinds num">${free ? "<span class='tm-free'>fără blinduri</span>" : `${fmt(b[0])} <i>/</i> ${fmt(b[1])}`}</div>
-      <div class="tm-time num" id="tmTime">${mmss(leftMs())}</div>
+      <div class="tm-time num" id="tmTime"></div>
       <div class="tm-state">${a ? (mine ? "⏰ TIMPUL A EXPIRAT · apasă NEXT" : `⏰ TIMPUL A EXPIRAT · sună la ${esc(st.holder)}`) : st.running ? "▶ merge" : "⏸ oprit"}</div>
       <div class="tm-next">${free ? "Ceas liber: NEXT sau RESET îl pornesc din nou." : nx === "free" ? "Urmează: ⏱ ceas liber" : `Urmează: <b>${fmt(nx[0])} / ${fmt(nx[1])}</b>`}</div>
       ${mine ? `<div class="tm-row"><button class="tm-b" data-op="prev" ${st.level <= 0 ? "disabled" : ""} aria-label="Nivelul anterior">◀</button>
@@ -94,7 +125,11 @@ window.PokerTimer = (() => {
         <div class="tm-seg"><button class="${st.step === 500 ? "on" : ""}" data-step="500">500 / 1.000</button><button class="${st.step === 1000 ? "on" : ""}" data-step="1000">1.000 / 2.000</button></div>
         <div class="tm-min"><span>Minute pe nivel</span><button class="tm-b sm" data-min="-1">−</button><b class="num">${fmtMin(st.min)}</b><button class="tm-b sm" data-min="1">+</button></div>
         ${notifHint()}
-      </div>` : `<p class="tm-hint">Vezi ceasul. Comenzile le are cine ține ceasul; dacă vrei să le preiei, apasă „🔔 Eu țin ceasul”.</p>`}`;
+      </div>` : `<p class="tm-hint">Vezi ceasul. Comenzile le are cine ține ceasul; dacă vrei să le preiei, apasă „🔔 Eu țin ceasul”.</p>`}
+      <button class="tm-b wide tm-test" data-test>🔔 Test notificare (vine peste 10 secunde)</button>`;
+    const body = root.querySelector(".tm-body");
+    if (html !== lastHtml) { body.innerHTML = html; lastHtml = html; } // nu refacem butoanele dacă nu s-a schimbat nimic
+    const te = body.querySelector("#tmTime"); if (te) te.textContent = mmss(leftMs());
   }
   const fmtMin = m => (Number.isInteger(m) ? m : String(m).replace(".", ",")) + " min";
   function notifHint() {
@@ -116,7 +151,7 @@ window.PokerTimer = (() => {
   }
   function open() {
     if (root) return;
-    root = document.createElement("div"); root.className = "tmr";
+    root = document.createElement("div"); root.className = "tmr"; lastHtml = "";
     root.innerHTML = `<div class="tm-head"><div class="tm-title">⏱ TIMER</div><button class="iconbtn" data-home aria-label="Home">🏠</button><button class="iconbtn" data-x aria-label="Închide">✕</button></div><div class="tm-body"><p class="hint">Se încarcă…</p></div>`;
     document.body.appendChild(root);
     root.onclick = async e => {
@@ -131,7 +166,12 @@ window.PokerTimer = (() => {
       }
       if (b.dataset.step) return cmd("cfg", { step: Number(b.dataset.step) });
       if (b.dataset.min) { const m = Math.max(1, Math.min(120, (st ? st.min : 6) + Number(b.dataset.min))); return cmd("cfg", { min: m }); }
-      if (b.hasAttribute("data-notif")) { if (notif) await notif.ask(); return draw(); }
+      if (b.hasAttribute("data-notif")) { if (notif) await notif.ask(); lastHtml = ""; return draw(); }
+      if (b.hasAttribute("data-test")) {
+        if (notif && notif.state() !== "granted") { if (notif.state() === "default") await notif.ask(); if (notif.state() !== "granted") { lastHtml = ""; draw(); return toast("Pornește întâi notificările pe acest telefon."); } }
+        try { await api("test"); toast("🔔 Stinge ecranul acum: notificarea vine în 10 secunde."); } catch (e) { toast(e.message); }
+        return;
+      }
     };
     keepAwake(); refresh(); if (st) draw(); tick();
   }
