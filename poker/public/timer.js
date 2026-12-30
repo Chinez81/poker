@@ -126,10 +126,11 @@ window.PokerTimer = (() => {
         <div class="tm-min"><span>Minute pe nivel</span><button class="tm-b sm" data-min="-1">−</button><b class="num">${fmtMin(st.min)}</b><button class="tm-b sm" data-min="1">+</button></div>
         ${notifHint()}
       </div>` : `<p class="tm-hint">Vezi ceasul. Comenzile le are cine ține ceasul; dacă vrei să le preiei, apasă „🔔 Eu țin ceasul”.</p>`}
-      <button class="tm-b wide tm-test" data-test>🔔 Test notificare (vine peste 10 secunde)</button>`;
+      <button class="tm-b wide tm-test" data-test id="tmTest">🔔 Test notificare (vine peste 10 secunde)</button>`;
     const body = root.querySelector(".tm-body");
     if (html !== lastHtml) { body.innerHTML = html; lastHtml = html; } // nu refacem butoanele dacă nu s-a schimbat nimic
     const te = body.querySelector("#tmTime"); if (te) te.textContent = mmss(leftMs());
+    testTick();
   }
   const fmtMin = m => (Number.isInteger(m) ? m : String(m).replace(".", ",")) + " min";
   function notifHint() {
@@ -139,8 +140,19 @@ window.PokerTimer = (() => {
     if (s === "default") return `<button class="tm-b wide" data-notif>🔔 Pornește notificările (pentru ecranul stins)</button>`;
     return `<p class="tm-hint">Notificările nu sunt permise pe acest telefon. Lasă timerul deschis: ecranul nu se stinge și alarma sună până apeși NEXT.</p>`;
   }
+  // mini-ceasul testului: arată că s-a primit comanda și cât mai e până vine notificarea
+  let testAt = 0, testDone = 0;
+  function testTick() {
+    const b = root && root.querySelector("#tmTest"); if (!b) return;
+    const now = Date.now();
+    if (testAt && now < testAt) { b.disabled = true; b.classList.add("on"); b.textContent = `✅ Comanda primită · notificarea vine în ${Math.ceil((testAt - now) / 1000)} s`; return; }
+    if (testAt && now >= testAt) { testAt = 0; testDone = now + 6000; }
+    if (testDone && now < testDone) { b.disabled = true; b.classList.add("on"); b.textContent = "📨 Notificarea a fost trimisă: verifică telefonul"; return; }
+    testDone = 0; b.disabled = false; b.classList.remove("on"); b.textContent = "🔔 Test notificare (vine peste 10 secunde)";
+  }
   function tick() {
     raf = null; if (!root) return;
+    testTick();
     const el = root.querySelector("#tmTime");
     if (st && el) {
       const ms = leftMs(); el.textContent = mmss(ms);
@@ -169,7 +181,9 @@ window.PokerTimer = (() => {
       if (b.hasAttribute("data-notif")) { if (notif) await notif.ask(); lastHtml = ""; return draw(); }
       if (b.hasAttribute("data-test")) {
         if (notif && notif.state() !== "granted") { if (notif.state() === "default") await notif.ask(); if (notif.state() !== "granted") { lastHtml = ""; draw(); return toast("Pornește întâi notificările pe acest telefon."); } }
-        try { await api("test"); toast("🔔 Stinge ecranul acum: notificarea vine în 10 secunde."); } catch (e) { toast(e.message); }
+        if (testAt || testDone) return; // un singur test o dată; pentru încă unul apeși din nou după ce se termină
+        testAt = Date.now() + 10000; testTick();
+        try { await api("test"); toast("🔔 Stinge ecranul acum: notificarea vine în 10 secunde."); } catch (e) { testAt = 0; testTick(); toast(e.message); }
         return;
       }
     };
